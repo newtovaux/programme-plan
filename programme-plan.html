@@ -157,6 +157,8 @@ dialog textarea{min-height:70px;resize:vertical}
 .menu button,.results button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
 .menu .hint,.results .hint{display:block;font-size:11px;color:var(--muted)}
 .results{max-height:50vh;overflow:auto;margin:10px 0}
+.row.found,.row.found .label{animation:found 2.5s ease-out}
+@keyframes found{from{background:#fde68a}}
 .results button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .row.item:focus-visible,.ws .name:focus-visible,#report tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -555,11 +557,28 @@ function drawDeps() {
   </defs>${paths}`;
 }
 
-function scrollToToday() {
+// Render, then put date t a third of the way across the visible timeline.
+function scrollToDate(t) {
   const { start, px } = render();
   const sc = $('#scroll');
   const labelW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--label'));
-  sc.scrollLeft = Math.max(0, (toT(todayStr()) - start) / DAY * px - (sc.clientWidth - labelW) / 3);
+  sc.scrollLeft = Math.max(0, (t - start) / DAY * px - (sc.clientWidth - labelW) / 3);
+}
+function scrollToToday() { scrollToDate(toT(todayStr())); }
+
+// Show an item on the timeline: switch to the plan, clear filters that hide it, expand its workstream, scroll to it and highlight it.
+function revealItem(id) {
+  const [w, i] = findItem(id);
+  if (!i) return;
+  if (view !== 'plan') setView('plan');
+  if (!matches(i)) Object.assign(filt, NO_FILTER);
+  if (w.collapsed) { w.collapsed = false; save(); }
+  scrollToDate(toT(i.start));
+  const row = $(`#scroll .row.item[data-id="${id}"]`), sc = $('#scroll');
+  sc.scrollTop = Math.max(0, row.offsetTop - sc.clientHeight / 2);
+  sc.scrollIntoView({ block: 'nearest' });
+  row.classList.add('found');
+  row.focus({ preventScroll: true }); // Enter then opens it for editing
 }
 
 /* ---------- dialogs ---------- */
@@ -968,7 +987,7 @@ function openSearch() {
   const q = form.q, res = $('#sResults');
   const show = () => {
     const found = searchItems(q.value);
-    res.innerHTML = !q.value.trim() ? '<p class="none">Type to search. Enter opens the first match; ↓ moves to the list.</p>'
+    res.innerHTML = !q.value.trim() ? '<p class="none">Type to search. Enter goes to the first match on the timeline; ↓ moves to the list.</p>'
       : !found.length ? '<p class="none">No matches.</p>'
       : found.slice(0, MAX_RESULTS).map(({ w, i }) => `<button type="button" data-id="${i.id}"><span class="rag" style="background:${st(i).color}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}
           <span class="hint">${esc(w.name)} · ${i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`}${i.owner ? ' · ' + esc(i.owner) : ''}</span></button>`).join('')
@@ -978,9 +997,8 @@ function openSearch() {
   res.onclick = e => {
     const b = e.target.closest('[data-id]');
     if (!b) return;
-    const [w, item] = findItem(b.dataset.id);
-    dlg.close(); // openItem opens the dialog again with the edit form
-    openItem(w.id, item);
+    dlg.close();
+    revealItem(b.dataset.id);
   };
   // ↓/↑ move between the search box and the results.
   const move = (e, list) => {

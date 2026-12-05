@@ -63,7 +63,7 @@ Programme  (one per file)
 | Item | What it does |
 |---|---|
 | New Programme… | Replaces the current plan with an empty one, after asking. Export JSON first to keep the old one. |
-| Search… | Finds activities and milestones as you type (also **Ctrl+K**, or **⌘K** on a Mac). Every word must appear in the item's name, owner or notes, or its workstream's name. Click a result, or press Enter for the first one, to edit it. |
+| Search… | Finds activities and milestones as you type (also **Ctrl+K**, or **⌘K** on a Mac). Every word must appear in the item's name, owner or notes, or its workstream's name. Click a result, or press Enter for the first one, to go to it on the timeline. Search switches to the plan, clears any filter that hides the item and expands its workstream. It then highlights the row and selects it, so pressing Enter opens it for editing. |
 | Export JSON | Saves the whole plan. Use it for backups and for sharing. |
 | Export CSV | Saves one row per item, for Excel. |
 | Add from JSON… | Merges workstreams and items from a JSON snippet into the current plan. See below. |
