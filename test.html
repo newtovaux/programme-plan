@@ -37,7 +37,7 @@ localStorage.setItem(KEY, JSON.stringify(fixture()));
 const f = document.createElement('iframe');
 f.src = 'programme-plan.html';
 f.style.cssText = 'width:1200px;height:800px'; // big enough that scrolling to an item is observable
-f.onload = () => {
+f.onload = async () => {
   const w = f.contentWindow, $ = s => w.document.querySelector(s);
   try {
     // checkPlan: the gate for every imported plan
@@ -145,6 +145,54 @@ f.onload = () => {
     $('#search').click();
     ok(dlg.open && /Search/.test($('#form h2').textContent), 'File → Search… opens the search');
     dlg.close();
+
+    // Dragging bars and milestones
+    const item = id => JSON.parse(localStorage.getItem(KEY)).workstreams.flatMap(x => x.items.map(i => ({ ...i, ws: x.id }))).find(i => i.id === id);
+    const drag = (id, dx, toRow, grip) => {
+      // A resize grabs 1px inside the bar's end: the border, which is where a real pointer often lands.
+      const el = $(`[data-mark="${id}"]`), b = el.getBoundingClientRect(), y = b.top + b.height / 2;
+      const x = grip === 'start' ? b.left + 1 : grip === 'end' ? b.right - 1 : b.left + b.width / 2;
+      const ty = toRow ? (r => r.top + r.height / 2)($(toRow).getBoundingClientRect()) : y;
+      const ev = (t, cx, cy) => el.dispatchEvent(new w.PointerEvent(t, { pointerId: 1, isPrimary: true, button: 0, clientX: cx, clientY: cy, bubbles: true }));
+      ev('pointerdown', x, y); ev('pointermove', x + dx, ty); ev('pointerup', x + dx, ty);
+    };
+    const pxDay = 5; // the fixture uses month zoom
+    drag('a1', 3 * pxDay + 1);
+    ok(item('a1').start === day(-7) && item('a1').end === day(13), 'dragging a bar right shifts start and end by whole days, and saves');
+    row('a1').click();
+    ok(!dlg.open, 'the click that ends a drag does not open the edit form');
+    await new Promise(r => setTimeout(r));
+    drag('a1', -3 * pxDay);
+    ok(item('a1').start === day(-10) && item('a1').end === day(10), 'dragging left moves it back');
+    await new Promise(r => setTimeout(r));
+    drag('a1', 2);
+    ok(item('a1').start === day(-10), 'a 2px wobble does not move the item');
+    row('a1').click();
+    ok(dlg.open && $('#form').name?.value === 'A1', 'a click without dragging still opens the edit form');
+    dlg.close();
+    drag('m1', 2 * pxDay, '.row.ws[data-ws="w2"]');
+    ok(item('m1').ws === 'w2' && item('m1').start === day(32), 'dragging a milestone onto another workstream moves it there, with its new date');
+    ok(row('m1')?.dataset.ws === 'w2' && item('m1').deps[0] === 'a2', 'it shows in the new workstream and keeps its dependencies');
+    await new Promise(r => setTimeout(r));
+
+    // Resizing a bar by its end handles
+    const tick = () => new Promise(r => setTimeout(r));
+    drag('a2', 4 * pxDay, null, 'end');
+    ok(item('a2').start === day(-5) && item('a2').end === day(24), 'dragging the end handle right lengthens the bar; the start stays put');
+    await tick();
+    drag('a2', -2 * pxDay, null, 'start');
+    ok(item('a2').start === day(-7) && item('a2').end === day(24), 'dragging the start handle left moves only the start');
+    await tick();
+    drag('a2', -100 * pxDay, null, 'end');
+    ok(item('a2').start === day(-7) && item('a2').end === day(-7), 'shrinking past the start stops at one day');
+    await tick();
+    drag('a2', 100 * pxDay, null, 'start');
+    ok(item('a2').start === day(-7) && item('a2').end === day(-7), 'the start handle cannot pass the end either');
+    await tick();
+    drag('a2', 3 * pxDay, '.row.ws[data-ws="w2"]', 'end');
+    ok(item('a2').ws === 'w1' && item('a2').end === day(-4), 'resizing never moves the item to another workstream');
+    await tick();
+    ok(!$('[data-mark="m1"] [data-grip]'), 'milestones have no resize handles');
 
     // File → New Programme (last: it replaces the plan)
     const saved = () => JSON.parse(localStorage.getItem(KEY));

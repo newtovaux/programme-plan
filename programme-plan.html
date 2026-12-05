@@ -157,6 +157,14 @@ dialog textarea{min-height:70px;resize:vertical}
 .menu button,.results button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
 .menu .hint,.results .hint{display:block;font-size:11px;color:var(--muted)}
 .results{max-height:50vh;overflow:auto;margin:10px 0}
+[data-mark]{cursor:grab;touch-action:none}
+[data-mark]:active{cursor:grabbing}
+.row.droptarget,.row.droptarget .label{background:#dbe7f3}
+.grip{position:absolute;top:0;bottom:0;width:6px;cursor:ew-resize}
+.bar{cursor:grab}
+.grip[data-grip=start]{left:0}
+.grip[data-grip=end]{right:0}
+.bar:hover .grip{background:rgba(0,0,0,.18)}
 .row.found,.row.found .label{animation:found 2.5s ease-out}
 @keyframes found{from{background:#fde68a}}
 .results button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -438,10 +446,11 @@ function range(items) {
   };
 }
 
+const pxPerDay = () => fitPx || ZOOMS[state.zoom] || ZOOMS.month;
 function render() {
   $('#progName').value = state.name;
   document.querySelectorAll('#zoom button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === state.zoom));
-  const px = fitPx || ZOOMS[state.zoom] || ZOOMS.month;
+  const px = pxPerDay();
 
   const owners = [...new Set(allItems().map(i => (i.owner || '').trim()).filter(Boolean))].sort();
   $('#fOwner').innerHTML = `<option value="">All owners</option>${owners.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__none__">No owner</option>`;
@@ -487,7 +496,7 @@ function render() {
       const e = Math.max(...items.map(i => toT(itemEnd(i))));
       span = `<div class="span" style="left:${X(s)}px;width:${((e - s) / DAY + 1) * px}px;background:${w.color}"></div>`;
     }
-    rows += `<div class="row ws" style="--c:${esc(w.color)}">
+    rows += `<div class="row ws" data-ws="${w.id}" style="--c:${esc(w.color)}">
       <div class="label"><button class="chev" data-act="toggle" data-ws="${w.id}" aria-expanded="${!w.collapsed}" title="${w.collapsed ? 'Expand' : 'Collapse'}">${w.collapsed ? '▸' : '▾'}</button><span class="sw"></span><span class="name" data-act="editws" data-ws="${w.id}" title="Edit workstream" tabindex="0" role="button">${esc(w.name)}${w.collapsed ? ` <span class="cnt">(${items.length})</span>` : ''}</span>
         <span class="tools">
           <button data-act="up" data-ws="${w.id}" title="Move up" ${wi === 0 ? 'disabled' : ''}>↑</button>
@@ -508,8 +517,8 @@ function render() {
       const tip = esc(`${i.name}\n${S.label}${i.type === 'activity' ? ' · ' + pct + '% complete' : ''}${i.owner ? '\nOwner: ' + i.owner : ''}\n${dates}${preds.length ? '\nAfter: ' + preds.map(p => p.name).join(', ') : ''}${i.notes ? '\n\n' + i.notes : ''}`);
       const mark = i.type === 'milestone'
         ? `<div class="ms" data-mark="${i.id}" style="left:${X(s) + px / 2}px;background:${S.color}" title="${tip}"></div><div class="msname" style="left:${X(s) + px / 2 + 14}px">${esc(i.name)}</div>`
-        : (c => `<div class="bar" data-mark="${i.id}" style="left:${X(s)}px;width:${days * px}px;background:${S.color}55;border:2px solid hsl(${c})" title="${tip}"><div class="done" style="width:${pct}%;background:${S.color}"></div></div>`)(tone(base, acts.indexOf(i), acts.length));
-      rows += `<div class="row item" data-act="edit" data-id="${i.id}" tabindex="0" role="button" aria-label="Edit ${esc(i.name)}">
+        : (c => `<div class="bar" data-mark="${i.id}" style="left:${X(s)}px;width:${days * px}px;background:${S.color}55;border:2px solid hsl(${c})" title="${tip}"><div class="done" style="width:${pct}%;background:${S.color}"></div><span class="grip" data-grip="start"></span><span class="grip" data-grip="end"></span></div>`)(tone(base, acts.indexOf(i), acts.length));
+      rows += `<div class="row item" data-act="edit" data-id="${i.id}" data-ws="${w.id}" tabindex="0" role="button" aria-label="Edit ${esc(i.name)}">
         <div class="label"><span class="nm"><span class="rag" style="background:${S.color}" title="${S.label}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</span><span class="dt">${esc(meta)}${warn}</span></div>
         <div class="track" style="width:${W}px">${mark}</div></div>`;
     });
@@ -711,6 +720,61 @@ $('#scroll').addEventListener('click', e => {
   else if (act === 'toggle') { L[i].collapsed = !L[i].collapsed; save(); render(); }
   else if (act === 'clearf') { Object.assign(filt, NO_FILTER); refit(); }
 });
+
+// Drag a bar or diamond: left/right shifts its dates by whole days; dropping it on another workstream's rows moves it there.
+// Dragging a bar's end handle (grip) moves only that end, never below one day. Items stay in date order within a workstream,
+// so there is no reordering inside one. Dependents don't move.
+let justDragged = false;
+$('#scroll').addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-mark]');
+  if (!el || e.button !== 0) return;
+  const [from, item] = findItem(el.dataset.mark), px = pxPerDay();
+  // Resize when the press is within 8px of either end, measured on the outline so the border counts; the grip spans only show the cursor.
+  const r = el.getBoundingClientRect(), edge = Math.min(8, r.width / 3);
+  const grip = item.type !== 'activity' ? null : e.clientX - r.left < edge ? 'start' : r.right - e.clientX < edge ? 'end' : null;
+  const dt = el.closest('.row').querySelector('.dt'), left0 = parseFloat(el.style.left), width0 = parseFloat(el.style.width), x0 = e.clientX, y0 = e.clientY;
+  const len = (toT(itemEnd(item)) - toT(item.start)) / DAY + 1;
+  let days = 0, to = from, moved = false, start = item.start, end = item.end;
+  const wsAt = y => {
+    for (const r of $('#scroll').querySelectorAll('.row[data-ws]')) { const b = r.getBoundingClientRect(); if (y >= b.top && y < b.bottom) return findWs(r.dataset.ws); }
+    return to; // above or below the rows: keep the last workstream
+  };
+  const highlight = on => document.querySelectorAll(`#scroll .row[data-ws="${to.id}"]`).forEach(r => r.classList.toggle('droptarget', on));
+  e.preventDefault(); // no text selection while dragging
+  // Listen on the document, not the bar: the release must end the drag wherever it lands.
+  const onMove = ev => {
+    if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return; // small wobble is still a click
+    moved = true;
+    days = Math.round((ev.clientX - x0) / px);
+    if (grip === 'start') days = Math.min(days, len - 1);
+    if (grip === 'end') days = Math.max(days, 1 - len);
+    start = grip === 'end' ? item.start : addDays(item.start, days);
+    end = item.type === 'milestone' ? undefined : grip === 'start' ? item.end : addDays(item.end, days);
+    el.style.left = left0 + (grip === 'end' ? 0 : days * px) + 'px';
+    if (grip) el.style.width = width0 + (grip === 'end' ? days : -days) * px + 'px';
+    else { highlight(false); to = wsAt(ev.clientY); highlight(to !== from); } // resizing never changes workstream
+    dt.textContent = (end ? `${nice(start)} – ${nice(end)} · ${(toT(end) - toT(start)) / DAY + 1}d` : nice(start)) + (to !== from ? ' → ' + to.name : '');
+  };
+  const onEnd = ev => {
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', onEnd);
+    document.removeEventListener('pointercancel', onEnd);
+    if (!moved) return; // a click: let it open the edit form
+    justDragged = true; // swallow the click that follows the drag
+    setTimeout(() => { justDragged = false; });
+    if (ev.type === 'pointerup' && (days || to !== from)) {
+      item.start = start;
+      if (end) item.end = end;
+      if (to !== from) { from.items.splice(from.items.indexOf(item), 1); to.items.push(item); }
+      save();
+    }
+    render();
+  };
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onEnd);
+  document.addEventListener('pointercancel', onEnd);
+});
+$('#scroll').addEventListener('click', e => { if (justDragged) { justDragged = false; e.stopPropagation(); } }, true);
 
 $('#fStatus').innerHTML = '<option value="">All statuses</option><option value="open">Not complete</option>' +
   Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');

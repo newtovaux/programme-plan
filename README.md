@@ -29,6 +29,10 @@ Programme  (one per file)
 - The bar fill shows status and progress: a pale bar for the full length, a solid part for % complete.
 - The bar outline is a shade of the workstream colour. Earlier activities are darker, later ones lighter.
 - A summary bar on each workstream row shows its overall span.
+- Drag a bar or diamond left or right to move it to earlier or later dates. It moves in whole days and keeps its length. While you drag, its row shows the new dates.
+- Drag either end of an activity's bar to change its start or end date. The other end stays put, and a bar can't be shorter than one day. The ends shade darker and the pointer changes when you hover over them.
+- Drag it up or down onto another workstream's rows to move it there. The target workstream is highlighted while you drag. Within a workstream, items always stay in date order.
+- A click without dragging still opens the edit form. You can also change dates and workstream there, which is the keyboard alternative to dragging.
 - Zoom by weeks, months or quarters. **Today** scrolls to the current date, which is marked with an orange line.
 - The ▸/▾ arrows collapse a workstream to its summary bar. There are also **Collapse all** and **Expand all**.
 
@@ -131,7 +135,7 @@ Paste the result into **Add from JSON…**.
 ## Limitations
 
 - One programme per file, saved in one browser. There is no shared editing, so pass Export JSON files around instead.
-- Dependencies only warn. Moving an activity doesn't move the items that depend on it.
+- Dependencies only warn. Moving an activity, by dragging or in its form, doesn't move the items that depend on it.
 - *Completed since last report* is approximate. The app doesn't record when something was marked complete, so it uses the item's end date.
 - There is no baseline, slippage tracking or change history yet.
 - Fit-to-width printing assumes A4 paper with 10 mm margins.
