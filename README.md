@@ -79,14 +79,15 @@ Programme  (one per file)
 The plan is saved automatically in the browser's local storage. Keep in mind:
 
 - **It belongs to this browser on this computer.** Another browser, another computer or another user won't see it. Use **Export JSON** to back it up or share it.
-- **It is tied to the file's location.** Each copy of `programme-plan.html` keeps its own plan. If you **move or rename the file, it opens empty**. Your plan isn't deleted; it's still stored under the old location.
+- **It is tied to the file's location.** Each copy of `programme-plan.html` keeps its own plan. If you **move or rename the file**, it finds no plan at the new location. It then looks for plans saved by the file at other locations in this browser and offers to open a copy of each one. Choose **Cancel** to start with example data instead.
 
-  To move the file safely:
+  The safest way to move the file:
   1. **File → Export JSON**.
   2. Move the file.
   3. Open it and use **File → Import JSON…**.
 
 - **Clearing browsing data deletes the plan.** Export regularly.
+- If the browser can't save (its storage is full or blocked), a red warning appears above the timeline. Use **Export JSON** straight away to keep your changes.
 - If the plan is open in two tabs, saving in one tab updates the other.
 
 ## Adding work from JSON (including from an AI agent)
@@ -138,10 +139,13 @@ Paste the result into **Add from JSON…**.
 
 - **One file:** `programme-plan.html` holds the HTML, the CSS and plain JavaScript. There is no build step, no framework and no dependencies.
 - **Data:** one `state` object, saved to `localStorage` under the key `programme-plan-v1:<file path>`. Its shape is the same as Export JSON (format B in the top-of-file comment).
-- **Validation:** `checkPlan()` checks every imported value that ends up in the page or in date calculations. Imported files are treated as untrusted. `mergeSnippet()` turns a snippet into full-format items, resolves dependencies, then runs `checkPlan()` and a dependency-loop check before anything is saved.
+- **Validation:** `checkPlan()` checks every imported value that ends up in the page or in date calculations. It also checks that ids are unique and that dependencies have no loops. Imported files are treated as untrusted. Both **Import JSON** and `mergeSnippet()` (Add from JSON) run it before anything is saved.
 - **Drawing:** `render()` builds the timeline and `drawDeps()` draws the arrows as SVG over it. `renderReport()` builds the report.
-- **Tests:** there is no test suite in the repository. Changes have been checked by loading the page in headless Chrome and running assertions against the page's own functions, e.g.:
+- **Tests:** `test.html` loads the app in an iframe and checks `checkPlan`, `mergeSnippet`, `reportData`, the warning shown when saving fails, and plan recovery. Run it from this folder:
 
   ```sh
-  google-chrome --headless=new --virtual-time-budget=2000 --dump-dom file://$PWD/programme-plan.html
+  google-chrome --headless=new --allow-file-access-from-files --user-data-dir="$(mktemp -d)" \
+    --virtual-time-budget=3000 --dump-dom "file://$PWD/test.html" | grep -A99 '<pre'
   ```
+
+  The last line says `ALL PASS` or how many tests failed. You can also open `test.html` in a browser that allows file access, for example Firefox. The test functions must be `function` declarations, so that the test can reach them on `window`.

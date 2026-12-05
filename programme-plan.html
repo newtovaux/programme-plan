@@ -175,6 +175,7 @@ body.reporting .planonly{display:none}
 #report tbody tr{cursor:pointer}
 #report tbody tr:hover{background:#faf9f7}
 .none{color:var(--muted);font-size:13px;margin:0}
+#saveErr{margin:0 0 10px;padding:8px 12px;border:1px solid #b42318;border-radius:6px;background:#fdecea;color:#b42318}
 @media print{
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   header .toolbar,.tools,.noprint,.menu{display:none}
@@ -220,6 +221,7 @@ body.reporting .planonly{display:none}
   </div>
 </header>
 <main>
+  <p id="saveErr" class="noprint" role="alert" hidden>Your changes could not be saved in this browser: its storage is full or blocked. Use <b>File → Export JSON</b> now to keep them.</p>
   <div class="filters planonly noprint" id="filters">
     <select id="fOwner" aria-label="Filter by owner"></select>
     <select id="fStatus" aria-label="Filter by status"></select>
@@ -346,10 +348,43 @@ function checkPlan(s) {
       if (i.deps != null && !(Array.isArray(i.deps) && i.deps.every(d => is(ID, d)))) bad(`${it} has invalid dependencies`);
     });
   });
+  // Ids must be unique, or edits and deletes can hit the wrong workstream or item.
+  const items = s.workstreams.flatMap(w => w.items);
+  const dup = list => list.find((x, n) => list.findIndex(y => y.id === x.id) !== n);
+  const dw = dup(s.workstreams), di = dup(items);
+  if (dw) bad(`two workstreams use the id "${dw.id}"`);
+  if (di) bad(`two items use the id "${di.id}"`);
+  const byId = new Map(items.map(x => [x.id, x]));
+  const visiting = new Set(), done = new Set();
+  const visit = x => {
+    if (done.has(x.id)) return;
+    if (visiting.has(x.id)) bad(`the dependencies loop back to "${x.name}"`);
+    visiting.add(x.id);
+    (x.deps || []).forEach(d => byId.has(d) && visit(byId.get(d)));
+    visiting.delete(x.id);
+    done.add(x.id);
+  };
+  items.forEach(visit);
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); $('#saveErr').hidden = true; }
+  catch { $('#saveErr').hidden = false; }
+}
 
-let state = load() || sample();
+// Plans saved by copies of this file at other paths: the usual cause is that this file was moved or renamed.
+function orphans() { return Object.keys(localStorage).filter(k => k.startsWith(OLD_KEY + ':') && k !== KEY); }
+function recover() {
+  for (const k of orphans()) {
+    let s;
+    try { s = JSON.parse(localStorage.getItem(k)); } catch { continue; }
+    if (!s || !Array.isArray(s.workstreams)) continue;
+    if (confirm(`No plan is saved for this file yet, but this browser has the plan "${s.name || 'Untitled'}", saved by the file at:\n${decodeURIComponent(k.slice(OLD_KEY.length + 1))}\n\nOpen a copy of it here? Cancel starts with example data.`)) return s;
+  }
+  return null;
+}
+
+let state = load();
+if (!state) { state = recover() || sample(); save(); } // saving stops the recovery question repeating on every open
 const findWs = id => state.workstreams.find(w => w.id === id);
 const findItem = id => { for (const w of state.workstreams) { const i = w.items.find(x => x.id === id); if (i) return [w, i]; } return []; };
 const itemEnd = i => i.type === 'milestone' ? i.start : i.end;
@@ -876,19 +911,7 @@ function mergeSnippet(snip) {
     });
   });
 
-  checkPlan(next);
-  // Only new items have new dependencies, so any loop must pass through one of them.
-  const byId = new Map(next.workstreams.flatMap(w => w.items).map(x => [x.id, x]));
-  const visiting = new Set(), done = new Set();
-  const visit = x => {
-    if (done.has(x.id)) return;
-    if (visiting.has(x.id)) bad(`The dependencies loop back to "${x.name}".`);
-    visiting.add(x.id);
-    (x.deps || []).forEach(d => byId.has(d) && visit(byId.get(d)));
-    visiting.delete(x.id);
-    done.add(x.id);
-  };
-  added.forEach(([x]) => visit(x));
+  checkPlan(next); // also refuses dependency loops
   return { next, items: added.length, newWs };
 }
 

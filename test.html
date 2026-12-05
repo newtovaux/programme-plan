@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<!--
+  Self-test for programme-plan.html. Run from this folder:
+
+    google-chrome --headless=new --allow-file-access-from-files --user-data-dir="$(mktemp -d)" \
+      --virtual-time-budget=3000 --dump-dom "file://$PWD/test.html" | grep -A99 '<pre'
+
+  The last line says "ALL PASS" or how many failed. The fresh --user-data-dir keeps your real plans out of it.
+-->
+<meta charset="utf-8">
+<title>Programme Plan tests</title>
+<pre id="out"></pre>
+<script>
+const out = document.getElementById('out');
+let fails = 0;
+const ok = (cond, msg) => { if (!cond) fails++; out.textContent += (cond ? 'ok   ' : 'FAIL ') + msg + '\n'; };
+const throws = (fn, re, msg) => { try { fn(); ok(false, msg + ' (did not throw)'); } catch (e) { ok(re.test(e.message), `${msg}: ${e.message}`); } };
+
+// Seed a known plan under the key the app will use, relative to today.
+const DAY = 864e5, d = new Date(), today = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+const day = n => new Date(today + n * DAY).toISOString().slice(0, 10);
+const fixture = () => ({ name: 'Test', zoom: 'month', workstreams: [
+  { id: 'w1', name: 'One', color: '#2f5d8a', items: [
+    { id: 'a1', type: 'activity', name: 'A1', start: day(-10), end: day(10), status: 'ontrack', pct: 50, deps: [] },
+    { id: 'a2', type: 'activity', name: 'A2', start: day(-5), end: day(20), status: 'notstarted', deps: ['a1'] },
+    { id: 'm1', type: 'milestone', name: 'M1', start: day(30), deps: ['a2'] },
+  ]},
+  { id: 'w2', name: 'Two', color: '#3f7d5a', items: [
+    { id: 'c1', type: 'activity', name: 'C1', start: day(-20), end: day(-3), status: 'complete', deps: [] },
+  ]},
+]});
+const KEY = 'programme-plan-v1:' + location.pathname.replace(/test\.html$/, 'programme-plan.html');
+localStorage.clear();
+localStorage.setItem(KEY, JSON.stringify(fixture()));
+
+const f = document.createElement('iframe');
+f.src = 'programme-plan.html';
+f.onload = () => {
+  const w = f.contentWindow, $ = s => w.document.querySelector(s);
+  try {
+    // checkPlan: the gate for every imported plan
+    w.checkPlan(fixture());
+    ok(true, 'checkPlan accepts a valid plan');
+    let p = fixture(); p.workstreams[1].items[0].id = 'a1';
+    throws(() => w.checkPlan(p), /two items use the id "a1"/, 'checkPlan refuses duplicate item ids across workstreams');
+    p = fixture(); p.workstreams[1].id = 'w1';
+    throws(() => w.checkPlan(p), /two workstreams use the id "w1"/, 'checkPlan refuses duplicate workstream ids');
+    p = fixture(); p.workstreams[0].items[0].deps = ['m1'];
+    throws(() => w.checkPlan(p), /loop/, 'checkPlan refuses a dependency loop');
+    p = fixture(); p.workstreams[0].items[0].deps = ['a1'];
+    throws(() => w.checkPlan(p), /loop/, 'checkPlan refuses an item depending on itself');
+    p = fixture(); p.workstreams[0].items[0].start = '2027-1-1';
+    throws(() => w.checkPlan(p), /start date/, 'checkPlan refuses a malformed date');
+    p = fixture(); p.workstreams[0].items[0].end = day(-20);
+    throws(() => w.checkPlan(p), /end date/, 'checkPlan refuses an end before the start');
+    p = fixture(); p.workstreams[0].color = 'red';
+    throws(() => w.checkPlan(p), /colour/, 'checkPlan refuses a non-hex colour');
+
+    // mergeSnippet: Add from JSON
+    const r = w.mergeSnippet({ workstreams: [
+      { name: 'one', items: [{ id: 'x', type: 'activity', name: 'New act', start: day(40), end: day(50), dependsOn: ['M1'] }] },
+      { name: 'Fresh', items: [{ type: 'milestone', name: 'New ms', start: day(51), dependsOn: ['x', 'a1'] }] },
+    ]});
+    ok(r.items === 2 && r.newWs === 1, 'mergeSnippet adds 2 items and 1 new workstream');
+    const one = r.next.workstreams.find(x => x.id === 'w1'), act = one.items.find(x => x.name === 'New act');
+    ok(act && act.deps[0] === 'm1', 'mergeSnippet matches workstreams ignoring case and resolves a dependency by name');
+    const ms = r.next.workstreams.find(x => x.name === 'Fresh').items[0];
+    ok(ms.deps[0] === act.id && ms.deps[1] === 'a1', 'mergeSnippet resolves local ids and existing ids');
+    throws(() => w.mergeSnippet({ workstreams: [{ name: 'One', items: [{ type: 'activity', name: 'Z', start: day(1), end: day(2), dependsOn: ['nope'] }] }] }),
+      /isn't in the snippet/, 'mergeSnippet refuses an unknown dependency');
+    throws(() => w.mergeSnippet({ workstreams: [{ name: 'One', items: [{ id: 's', type: 'activity', name: 'S', start: day(1), end: day(2), dependsOn: ['s'] }] }] }),
+      /loop/, 'mergeSnippet refuses a loop');
+    throws(() => w.mergeSnippet({ workstreams: [{ name: 'One', items: [{ type: 'activity', name: 'Bad', start: day(5), end: day(1) }] }] }),
+      /end date/, 'mergeSnippet refuses an end before the start');
+
+    // reportData: the highlight report, using the seeded plan
+    const rows = n => w.reportData().sections[n].rows.map(x => x.i.id);
+    const a2 = w.reportData().sections[0].rows.find(x => x.i.id === 'a2');
+    ok(a2 && /Should have started/.test(a2.why) && /predecessor/.test(a2.why), 'report: A2 needs attention (late start, before its predecessor ends)');
+    ok(!rows(0).includes('a1'), 'report: A1 (on track) does not need attention');
+    ok(rows(1).includes('m1'), 'report: M1 is in milestones due');
+    ok(rows(3).includes('c1') && !rows(3).includes('a1'), 'report: C1 is in completed since last report');
+
+    // save(): a failed write shows the warning instead of losing edits silently
+    const S = w.Storage.prototype, real = S.setItem;
+    S.setItem = () => { throw new Error('QuotaExceededError'); };
+    w.save();
+    ok(!$('#saveErr').hidden, 'save failure shows the warning');
+    S.setItem = real;
+    w.save();
+    ok($('#saveErr').hidden, 'a later successful save hides the warning');
+
+    // orphans(): plans left behind when the file was moved
+    localStorage.setItem('programme-plan-v1:/old/place/programme-plan.html', JSON.stringify(fixture()));
+    localStorage.setItem('unrelated', '1');
+    const o = w.orphans();
+    ok(o.length === 1 && o[0].endsWith('/old/place/programme-plan.html'), 'orphans finds plans saved at other paths, and only those');
+    let asked = '';
+    w.confirm = m => (asked = m, true);
+    ok(w.recover()?.name === 'Test' && asked.includes('/old/place/'), 'recover offers the old plan, naming its path, and returns it when accepted');
+    w.confirm = () => false;
+    ok(w.recover() === null, 'recover returns nothing when declined');
+  } catch (e) { ok(false, 'test crashed: ' + e.stack); }
+  out.textContent += fails ? `${fails} FAILED\n` : 'ALL PASS\n';
+};
+document.body.append(f);
+</script>
