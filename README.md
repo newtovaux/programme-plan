@@ -62,6 +62,8 @@ Programme  (one per file)
 
 | Item | What it does |
 |---|---|
+| New Programme… | Replaces the current plan with an empty one, after asking. Export JSON first to keep the old one. |
+| Search… | Finds activities and milestones as you type (also **Ctrl+K**, or **⌘K** on a Mac). Every word must appear in the item's name, owner or notes, or its workstream's name. Click a result, or press Enter for the first one, to edit it. |
 | Export JSON | Saves the whole plan. Use it for backups and for sharing. |
 | Export CSV | Saves one row per item, for Excel. |
 | Add from JSON… | Merges workstreams and items from a JSON snippet into the current plan. See below. |
@@ -72,7 +74,7 @@ Programme  (one per file)
 - **Fit to width, A4 landscape** and **Fit to width, A4 portrait** shrink the timeline to fit one page width.
 - Ctrl+P always prints at actual size.
 
-**Keyboard**: Tab reaches the rows. Enter or Space opens the edit form.
+**Keyboard**: Tab reaches the rows. Enter or Space opens the edit form. **Ctrl+K** (**⌘K** on a Mac) opens Search, where ↓ and ↑ move between the box and the results.
 
 ## Where your data is saved
 

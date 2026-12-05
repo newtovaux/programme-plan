@@ -21,8 +21,8 @@ const DAY = 864e5, d = new Date(), today = Date.UTC(d.getFullYear(), d.getMonth(
 const day = n => new Date(today + n * DAY).toISOString().slice(0, 10);
 const fixture = () => ({ name: 'Test', zoom: 'month', workstreams: [
   { id: 'w1', name: 'One', color: '#2f5d8a', items: [
-    { id: 'a1', type: 'activity', name: 'A1', start: day(-10), end: day(10), status: 'ontrack', pct: 50, deps: [] },
-    { id: 'a2', type: 'activity', name: 'A2', start: day(-5), end: day(20), status: 'notstarted', deps: ['a1'] },
+    { id: 'a1', type: 'activity', name: 'A1', start: day(-10), end: day(10), status: 'ontrack', pct: 50, owner: 'Supplier Ltd', deps: [] },
+    { id: 'a2', type: 'activity', name: 'A2', start: day(-5), end: day(20), status: 'notstarted', notes: 'Waiting on vendor contract', deps: ['a1'] },
     { id: 'm1', type: 'milestone', name: 'M1', start: day(30), deps: ['a2'] },
   ]},
   { id: 'w2', name: 'Two', color: '#3f7d5a', items: [
@@ -100,6 +100,41 @@ f.onload = () => {
     ok(w.recover()?.name === 'Test' && asked.includes('/old/place/'), 'recover offers the old plan, naming its path, and returns it when accepted');
     w.confirm = () => false;
     ok(w.recover() === null, 'recover returns nothing when declined');
+
+    // Search
+    const ids = q => w.searchItems(q).map(x => x.i.id).join();
+    ok(ids('a1') === 'a1', 'search matches a name, ignoring case');
+    ok(ids('supplier') === 'a1', 'search matches an owner');
+    ok(ids('VENDOR contract') === 'a2', 'search matches notes, all words required');
+    ok(ids('two') === 'c1', 'search matches a workstream name');
+    ok(ids('a1 vendor') === '' && ids('   ') === '', 'search returns nothing for no match or a blank query');
+    const dlg = $('#dlg'), ctrlK = () => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    ctrlK();
+    ok(dlg.open && /Search/.test($('#form h2').textContent) && w.document.activeElement === $('#form').q, 'Ctrl+K opens the search with the box focused');
+    $('#form').q.value = 'm1';
+    $('#form').q.dispatchEvent(new w.Event('input'));
+    const hits = $('#sResults').querySelectorAll('button[data-id]');
+    ok(hits.length === 1 && /M1/.test(hits[0].textContent) && /One/.test(hits[0].textContent), 'typing shows matches live, with their workstream');
+    $('#form').requestSubmit();
+    ok(dlg.open && /Edit/.test($('#form h2').textContent) && $('#form').name?.value === 'M1', 'Enter opens the first match in the edit form');
+    ctrlK();
+    ok(/Edit/.test($('#form h2').textContent), 'Ctrl+K is ignored while another form is open');
+    dlg.close();
+    $('#search').click();
+    ok(dlg.open && /Search/.test($('#form h2').textContent), 'File → Search… opens the search');
+    dlg.close();
+
+    // File → New Programme (last: it replaces the plan)
+    const saved = () => JSON.parse(localStorage.getItem(KEY));
+    w.confirm = () => false;
+    $('#newProg').click();
+    ok(saved().workstreams.length === 2, 'New Programme does nothing when declined');
+    w.confirm = () => true;
+    $('#newProg').click();
+    ok(saved().workstreams.length === 0 && saved().name === 'New Programme', 'New Programme saves an empty plan when accepted');
+    ok(/No workstreams yet/.test($('#scroll').textContent), 'New Programme shows the empty timeline');
+    w.document.querySelector('#view [data-v=report]').click();
+    ok(/Highlight report/.test($('#rBody').textContent), 'the report renders for an empty plan');
   } catch (e) { ok(false, 'test crashed: ' + e.stack); }
   out.textContent += fails ? `${fails} FAILED\n` : 'ALL PASS\n';
 };

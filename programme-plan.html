@@ -154,8 +154,10 @@ dialog textarea{min-height:70px;resize:vertical}
 .chev{border:0;background:none;padding:0;width:16px;color:var(--muted);flex:none}
 .printonly{display:none}
 .menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:230px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.12)}
-.menu button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
-.menu .hint{display:block;font-size:11px;color:var(--muted)}
+.menu button,.results button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
+.menu .hint,.results .hint{display:block;font-size:11px;color:var(--muted)}
+.results{max-height:50vh;overflow:auto;margin:10px 0}
+.results button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .row.item:focus-visible,.ws .name:focus-visible,#report tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 body.reporting .planonly{display:none}
@@ -205,6 +207,9 @@ body.reporting .planonly{display:none}
     <button class="primary planonly" id="addWs">+ Workstream</button>
     <button popovertarget="fileMenu" aria-haspopup="true">File ▾</button>
     <div popover id="fileMenu" class="menu">
+      <button id="newProg">New Programme…<span class="hint">Replaces the current plan with an empty one</span></button>
+      <button id="search">Search…<span class="hint">Find an activity or milestone · Ctrl+K (⌘K on Mac)</span></button>
+      <hr>
       <button id="export">Export JSON<span class="hint">Backup, or to share and import later</span></button>
       <button id="exportCsv">Export CSV<span class="hint">For Excel</span></button>
       <hr>
@@ -848,6 +853,12 @@ $('#exportCsv').onclick = () => {
   }));
   download('.csv', csvBlob(rows));
 };
+$('#newProg').onclick = () => {
+  if (!confirm('Start a new, empty programme?\n\nThis replaces the current plan in this browser and cannot be undone. Cancel and use File → Export JSON first if you want to keep it.')) return;
+  state = { name: 'New Programme', zoom: state.zoom, workstreams: [] };
+  save(); refresh();
+  $('#progName').select();
+};
 $('#legend').innerHTML = Object.values(STATUS).map(s => `<span><span class="rag" style="background:${s.color}"></span>${s.label}</span>`).join('');
 $('#import').onclick = () => $('#file').click();
 $('#file').onchange = async e => {
@@ -939,6 +950,56 @@ function openSnippet() {
   form.json.focus();
 }
 $('#addJson').onclick = openSnippet;
+
+/* ---------- Search (File → Search…, Ctrl+K) ---------- */
+// Every word must appear somewhere in the item's name, owner or notes, or its workstream's name. Ignores filters and case.
+function searchItems(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return state.workstreams.flatMap(w => sorted(w.items).map(i => ({ w, i })))
+    .filter(({ w, i }) => { const text = [i.name, i.owner, i.notes, w.name].join(' ').toLowerCase(); return words.every(x => text.includes(x)); });
+}
+const MAX_RESULTS = 50;
+function openSearch() {
+  form.innerHTML = `<h2>Search</h2>
+    <input name="q" type="search" autocomplete="off" aria-label="Search activities and milestones" placeholder="Name, owner, notes or workstream">
+    <div class="results" id="sResults" aria-live="polite"></div>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Close</button></div>`;
+  const q = form.q, res = $('#sResults');
+  const show = () => {
+    const found = searchItems(q.value);
+    res.innerHTML = !q.value.trim() ? '<p class="none">Type to search. Enter opens the first match; ↓ moves to the list.</p>'
+      : !found.length ? '<p class="none">No matches.</p>'
+      : found.slice(0, MAX_RESULTS).map(({ w, i }) => `<button type="button" data-id="${i.id}"><span class="rag" style="background:${st(i).color}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}
+          <span class="hint">${esc(w.name)} · ${i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`}${i.owner ? ' · ' + esc(i.owner) : ''}</span></button>`).join('')
+        + (found.length > MAX_RESULTS ? `<p class="none">Showing the first ${MAX_RESULTS} of ${found.length}. Add another word to narrow it down.</p>` : '');
+  };
+  q.oninput = show;
+  res.onclick = e => {
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    const [w, item] = findItem(b.dataset.id);
+    dlg.close(); // openItem opens the dialog again with the edit form
+    openItem(w.id, item);
+  };
+  // ↓/↑ move between the search box and the results.
+  const move = (e, list) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const n = list.indexOf(document.activeElement);
+    e.preventDefault();
+    list[Math.max(0, Math.min(list.length - 1, n + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  };
+  q.onkeydown = res.onkeydown = e => move(e, [q, ...res.querySelectorAll('button')]);
+  form.onsubmit = e => { e.preventDefault(); res.querySelector('[data-id]')?.click(); };
+  show();
+  dlg.showModal();
+  q.focus();
+}
+$('#search').onclick = openSearch;
+// Ctrl+K (⌘K on Mac). Ignored while another form is open, so it can't throw away unsaved edits.
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !dlg.open) { e.preventDefault(); openSearch(); }
+});
 
 // Another tab saved this plan: take its copy, so this tab doesn't later overwrite it with stale data.
 addEventListener('storage', e => {
