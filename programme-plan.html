@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<!--
+=====================================================================
+ PROGRAMME PLAN: JSON FORMATS (for people and agents generating data)
+=====================================================================
+
+There are two ways to load JSON, both in the File menu:
+
+  A) "Add from JSON…"  MERGES a snippet into the current plan.   Use this to add work.
+  B) "Import JSON…"    REPLACES the whole plan with a full export.
+
+Common rules
+  * Dates are strings "YYYY-MM-DD". An activity's "end" is inclusive (its last day).
+  * "type" is "activity" (has "start" and "end") or "milestone" (has "start" only: its date).
+  * "status" (optional, default "notstarted"): "notstarted" | "ontrack" | "atrisk" | "offtrack" | "complete".
+  * "pct" (optional, activities only): number 0 to 100, percent complete.
+  * "owner", "notes" (optional): plain text.
+  * "color" (optional): "#rrggbb", six hex digits.
+  * Ids: 1 to 40 characters from A-Z a-z 0-9 _ and the hyphen.
+  * Dependencies are finish-to-start: the item cannot start until each listed predecessor finishes.
+  * Plain JSON only: double quotes, no comments, no trailing commas.
+
+A) SNIPPET for "Add from JSON…" (merge)
+  {
+    "workstreams": [
+      {
+        "name": "Delivery",                 required. Matched to an existing workstream by name
+                                            (ignoring case); if none matches, a new one is created.
+        "color": "#3f7d5a",                 optional; only used when a new workstream is created.
+        "items": [                          optional; activities and milestones to add.
+          {
+            "id": "pilot",                  optional local reference, only so other items in this
+                                            snippet can depend on it. New ids are generated on import.
+            "type": "activity",             required.
+            "name": "Pilot in two areas",   required, non-empty.
+            "start": "2027-02-01",          required.
+            "end": "2027-03-31",            required for activities; leave out for milestones.
+            "status": "notstarted",         optional.
+            "pct": 0,                       optional.
+            "owner": "Delivery Lead",       optional.
+            "notes": "",                    optional.
+            "dependsOn": ["Build phase 1"]  optional. Each entry is EITHER a local "id" from this
+                                            snippet, OR the id of an item already in the plan, OR the
+                                            exact name of an item (in this snippet or already in the plan).
+                                            A name must match exactly one item. "deps" is accepted too.
+          },
+          { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["pilot"] }
+        ]
+      }
+    ]
+  }
+  Items are always added, never updated: adding the same snippet twice creates duplicates.
+  The whole snippet is checked first; if anything is wrong nothing is added and the error says why.
+  Dependencies must not form a loop.
+
+B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" writes:
+  {
+    "name": "Programme name",
+    "zoom": "month",                        optional: "week" | "month" | "quarter".
+    "workstreams": [
+      {
+        "id": "ws-delivery",                required, unique.
+        "name": "Delivery",                 required.
+        "color": "#3f7d5a",                 required.
+        "collapsed": false,                 optional.
+        "items": [
+          { "id": "a1", "type": "activity", "name": "Build phase 1", "start": "2027-01-10", "end": "2027-03-05",
+            "status": "ontrack", "pct": 40, "owner": "Supplier", "notes": "", "deps": [] },
+          { "id": "m1", "type": "milestone", "name": "Go-live", "start": "2027-03-15", "deps": ["a1"] }
+        ]
+      }
+    ]
+  }
+  Here every id is required and unique, and "deps" lists item ids only (not names).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programme Plan</title>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1f2328;--muted:#6a6f76;--line:#e2dfd9;--soft:#f0eee9;--accent:#2f5d8a;--today:#c2410c;--label:280px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+#progName{font:600 20px/1.2 inherit;border:1px solid transparent;border-radius:6px;padding:4px 6px;background:none;color:inherit;min-width:200px;flex:1}
+#progName:hover,#progName:focus{border-color:var(--line);outline:none}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{background:var(--soft)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(1.1)}
+button.danger{color:#b42318}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+main{padding:16px 20px}
+.scroll{overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;max-height:calc(100vh - 160px)}
+.board{position:relative}
+.row{display:flex;min-height:34px;border-bottom:1px solid var(--soft)}
+.label{position:sticky;left:0;z-index:3;flex:0 0 var(--label);width:var(--label);background:var(--panel);border-right:1px solid var(--line);padding:6px 10px;display:flex;align-items:center;gap:8px;min-width:0}
+.track{position:relative;flex:none}
+.head{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);min-height:30px}
+.head .label{z-index:6;font-weight:600;color:var(--muted);font-size:12px}
+.m{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);font-size:11px;color:var(--muted);padding:8px 4px;white-space:nowrap;overflow:hidden}
+.grid{position:absolute;top:0;bottom:0;border-left:1px solid var(--soft);z-index:0;pointer-events:none}
+.todayline{position:absolute;top:0;bottom:0;border-left:2px solid var(--today);z-index:2;pointer-events:none}
+.todayline span{position:sticky;top:0;display:block;background:var(--today);color:#fff;font-size:10px;padding:1px 4px;border-radius:0 3px 3px 0;width:max-content}
+.ws{background:var(--soft)}
+.ws .label{background:var(--soft);font-weight:600}
+.ws .sw{flex:none;width:10px;height:10px;border-radius:2px;background:var(--c)}
+.ws .name{cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws .name:hover{text-decoration:underline}
+.tools{display:flex;gap:2px}
+.tools button{padding:1px 6px;font-size:12px;font-weight:400}
+.span{position:absolute;top:13px;height:8px;border-radius:4px;opacity:.35}
+.item{cursor:pointer}
+.item:hover .label,.item:hover{background:#faf9f7}
+.item .label{padding-left:28px;flex-direction:column;align-items:flex-start;justify-content:center;gap:0}
+.item .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .dt{font-size:11px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{position:absolute;top:8px;height:18px;border-radius:4px;z-index:1;min-width:3px;overflow:hidden}
+.bar .done{position:absolute;left:0;top:0;bottom:0}
+.rag{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted)}
+.ms{position:absolute;top:9px;width:16px;height:16px;transform:translateX(-8px) rotate(45deg);border-radius:2px;z-index:1;border:2px solid var(--panel)}
+.msname{position:absolute;top:9px;font-size:11px;color:var(--muted);white-space:nowrap;z-index:1}
+.deps{position:absolute;left:0;top:0;z-index:2;pointer-events:none;overflow:visible}
+.deps>path{fill:none;stroke:#8a8f96;stroke-width:1.5}
+.deps>path.bad{stroke:#b42318;stroke-dasharray:4 3}
+.warn{color:#b42318;cursor:help}
+.deplist{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 8px;margin-top:3px}
+.deplist .dg{font-size:11px;font-weight:600;color:var(--muted);margin:6px 0 2px}
+dialog label.ck{display:flex;align-items:center;gap:6px;margin:0;padding:2px 0;color:var(--ink);font-size:13px;cursor:pointer}
+dialog label.ck input{display:inline;width:auto;margin:0}
+dialog label.ck span{margin-left:auto;color:var(--muted);font-size:11px}
+.empty{padding:48px 20px;text-align:center;color:var(--muted)}
+dialog{border:1px solid var(--line);border-radius:10px;padding:20px;width:min(440px,calc(100vw - 32px));box-shadow:0 10px 40px rgba(0,0,0,.15)}
+dialog::backdrop{background:rgba(0,0,0,.25)}
+dialog h2{margin:0 0 14px;font-size:17px}
+dialog label{display:block;margin-bottom:10px;font-size:12px;color:var(--muted)}
+dialog input,dialog select,dialog textarea{display:block;width:100%;margin-top:3px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:14px}
+dialog input[type=color]{height:36px;padding:2px}
+dialog textarea{min-height:70px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.err{color:#b42318;font-size:12px;min-height:1em;margin:0 0 8px}
+.actions{display:flex;gap:8px}
+.actions .sp{flex:1}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+.filters select,.filters input{padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.filters .sp{flex:1}
+.cnt{color:var(--muted);font-size:12px;font-weight:400}
+.chev{border:0;background:none;padding:0;width:16px;color:var(--muted);flex:none}
+.printonly{display:none}
+.menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:230px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.menu button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
+.menu .hint{display:block;font-size:11px;color:var(--muted)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.row.item:focus-visible,.ws .name:focus-visible,#report tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body.reporting .planonly{display:none}
+#report{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.rcontrols{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.rcontrols input,.rcontrols select{display:block;margin-top:3px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:13px}
+#report h2{margin:8px 0 2px;font-size:18px}
+#report .sub{margin:0 0 12px;color:var(--muted);font-size:13px}
+#report h3{font-size:15px;margin:20px 0 6px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:110px;font-size:12px;color:var(--muted)}
+.tile b{display:block;font-size:20px;color:var(--ink)}
+.tw{overflow-x:auto}
+#report table{width:100%;border-collapse:collapse;font-size:13px}
+#report th{text-align:left;font-size:11px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:4px 8px;white-space:nowrap}
+#report td{border-bottom:1px solid var(--soft);padding:5px 8px;vertical-align:top}
+#report tbody tr{cursor:pointer}
+#report tbody tr:hover{background:#faf9f7}
+.none{color:var(--muted);font-size:13px;margin:0}
+@media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  header .toolbar,.tools,.noprint,.menu{display:none}
+  .printonly{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  body{background:#fff}
+  main{padding:0}
+  .scroll{max-height:none;overflow:visible;border:0}
+  .label,.head{position:static}
+  #report{border:0;padding:0}
+  tr{break-inside:avoid}
+}
+</style>
+<style id="pageSize"></style>
+</head>
+<body>
+<header>
+  <input id="progName" aria-label="Programme name">
+  <div class="legend" id="legend"></div>
+  <div class="toolbar">
+    <div class="seg" id="view">
+      <button data-v="plan">Plan</button><button data-v="report">Report</button>
+    </div>
+    <div class="seg planonly" id="zoom">
+      <button data-z="week">Weeks</button><button data-z="month">Months</button><button data-z="quarter">Quarters</button>
+    </div>
+    <button class="planonly" id="toToday">Today</button>
+    <button class="primary planonly" id="addWs">+ Workstream</button>
+    <button popovertarget="fileMenu" aria-haspopup="true">File ▾</button>
+    <div popover id="fileMenu" class="menu">
+      <button id="export">Export JSON<span class="hint">Backup, or to share and import later</span></button>
+      <button id="exportCsv">Export CSV<span class="hint">For Excel</span></button>
+      <hr>
+      <button id="addJson">Add from JSON…<span class="hint">Paste workstreams or activities to add</span></button>
+      <button id="import">Import JSON…<span class="hint">Replaces the current plan</span></button>
+    </div>
+    <button popovertarget="printMenu" aria-haspopup="true">Print ▾</button>
+    <div popover id="printMenu" class="menu">
+      <button data-print="">Print<span class="hint">Actual size</span></button>
+      <button class="planonly" data-print="landscape">Fit to width, A4 landscape</button>
+      <button class="planonly" data-print="portrait">Fit to width, A4 portrait</button>
+    </div>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <div class="filters planonly noprint" id="filters">
+    <select id="fOwner" aria-label="Filter by owner"></select>
+    <select id="fStatus" aria-label="Filter by status"></select>
+    <label>From <input type="date" id="fFrom"></label>
+    <label>To <input type="date" id="fTo"></label>
+    <button id="fNext3">Next 3 months</button>
+    <button id="fClear">Clear filters</button>
+    <span class="cnt" id="fCount"></span>
+    <span class="sp"></span>
+    <button id="collapseAll">Collapse all</button>
+    <button id="expandAll">Expand all</button>
+  </div>
+  <div class="printonly planonly" id="filterNote"></div>
+  <div class="scroll planonly" id="scroll"></div>
+  <section id="report" hidden>
+    <div class="rcontrols noprint">
+      <label>As at<input type="date" id="rAsAt"></label>
+      <label>Look ahead<select id="rWeeks"><option value="4">4 weeks</option><option value="6">6 weeks</option><option value="8">8 weeks</option><option value="12">12 weeks</option></select></label>
+      <label>Last report<input type="date" id="rSince"></label>
+      <button id="rCsv">Export report CSV</button>
+    </div>
+    <div id="rBody"></div>
+  </section>
+</main>
+<dialog id="dlg"><form id="form" method="dialog"></form></dialog>
+
+<script>
+// Chrome gives every local file one shared storage area, so key the plan by this file's path.
+const OLD_KEY = 'programme-plan-v1';
+const KEY = OLD_KEY + ':' + location.pathname;
+const DAY = 864e5;
+const ZOOMS = { week: 20, month: 5, quarter: 1.6 };
+const COLORS = ['#2f5d8a', '#3f7d5a', '#a35d2a', '#7a4f9a', '#9a3f4f', '#4f7f8f', '#8a7a2f'];
+const STATUS = {
+  notstarted: { label: 'Not started', color: '#8a9099' },
+  ontrack:    { label: 'On track',    color: '#2e7d32' },
+  atrisk:     { label: 'At risk',     color: '#d97706' },
+  offtrack:   { label: 'Off track',   color: '#c62828' },
+  complete:   { label: 'Complete',    color: '#2f5d8a' },
+};
+const st = i => STATUS[i.status] || STATUS.notstarted;
+const pctOf = i => i.status === 'complete' ? 100 : (i.pct || 0);
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toT = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const fmt = t => new Date(t).toISOString().slice(0, 10);
+const todayStr = () => { const d = new Date(); return fmt(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
+const addDays = (s, n) => fmt(toT(s) + n * DAY);
+// '#rrggbb' -> [hue 0-360, saturation %, lightness %]
+function hsl(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l * 100];
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, d / (1 - Math.abs(2 * l - 1)) * 100, l * 100];
+}
+// Shade k of n around a workstream colour: earliest activity darkest, latest lightest, with a slight hue drift so neighbours are told apart.
+function tone([h, s, l], k, n) {
+  const t = n > 1 ? k / (n - 1) - 0.5 : 0;
+  return `${(h + t * 16 + 360) % 360} ${s}% ${Math.min(72, Math.max(22, l + t * 28))}%`;
+}
+const nice = s =>new Date(toT(s)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function sample() {
+  const t = todayStr();
+  const [a, b, c, d, e] = [uid(), uid(), uid(), uid(), uid()];
+  return {
+    name: 'New Programme', zoom: 'month',
+    workstreams: [
+      { id: uid(), name: 'Discovery', color: COLORS[0], items: [
+        { id: a, type: 'activity', name: 'Stakeholder interviews', start: addDays(t, -14), end: addDays(t, 13), notes: '', deps: [], status: 'ontrack', pct: 60, owner: 'Programme Manager' },
+        { id: b, type: 'activity', name: 'Current-state analysis', start: addDays(t, 7), end: addDays(t, 34), notes: '', deps: [], status: 'atrisk', pct: 0, owner: 'Business Analyst' },
+        { id: c, type: 'milestone', name: 'Discovery sign-off', start: addDays(t, 35), notes: '', deps: [a, b] },
+      ]},
+      { id: uid(), name: 'Delivery', color: COLORS[1], items: [
+        { id: d, type: 'activity', name: 'Build phase 1', start: addDays(t, 36), end: addDays(t, 90), notes: '', deps: [c] },
+        { id: e, type: 'milestone', name: 'Go-live', start: addDays(t, 100), notes: '', deps: [d] },
+      ]},
+    ],
+  };
+}
+
+function load() {
+  try {
+    let raw = localStorage.getItem(KEY);
+    if (raw === null && (raw = localStorage.getItem(OLD_KEY)) !== null) {
+      // One-time move of a plan saved before keys included the path; the first file opened claims it.
+      localStorage.setItem(KEY, raw);
+      localStorage.removeItem(OLD_KEY);
+    }
+    const s = JSON.parse(raw);
+    if (s && Array.isArray(s.workstreams)) return s;
+  } catch {}
+  return null;
+}
+
+// Imported files are untrusted: every value that reaches the page markup or date maths must have the expected shape.
+const ID = /^[\w-]{1,40}$/, DATE = /^\d{4}-\d{2}-\d{2}$/, COLOR = /^#[0-9a-f]{6}$/i;
+const is = (re, v) => typeof v === 'string' && re.test(v);
+const optStr = v => v == null || typeof v === 'string';
+function checkPlan(s) {
+  const bad = m => { throw new Error(m); };
+  if (!s || typeof s !== 'object' || !Array.isArray(s.workstreams)) bad('it has no list of workstreams');
+  if (!optStr(s.name)) bad('the programme name is not text');
+  s.workstreams.forEach((w, n) => {
+    const ws = typeof w?.name === 'string' ? `workstream "${w.name}"` : `workstream ${n + 1}`;
+    if (!w || typeof w !== 'object') bad(`${ws} is not valid`);
+    if (!is(ID, w.id)) bad(`${ws} has an invalid id`);
+    if (typeof w.name !== 'string') bad(`${ws} has no name`);
+    if (!is(COLOR, w.color)) bad(`${ws} has an invalid colour (expected #rrggbb)`);
+    if (!Array.isArray(w.items)) bad(`${ws} has no list of items`);
+    w.items.forEach((i, k) => {
+      const it = typeof i?.name === 'string' ? `"${i.name}" in ${ws}` : `item ${k + 1} in ${ws}`;
+      if (!i || typeof i !== 'object') bad(`${it} is not valid`);
+      if (!is(ID, i.id)) bad(`${it} has an invalid id`);
+      if (typeof i.name !== 'string') bad(`${it} has no name`);
+      if (i.type !== 'activity' && i.type !== 'milestone') bad(`${it} is neither an activity nor a milestone`);
+      if (!is(DATE, i.start)) bad(`${it} has an invalid start date (expected YYYY-MM-DD)`);
+      if (i.type === 'activity' && (!is(DATE, i.end) || i.end < i.start)) bad(`${it} has an invalid end date`);
+      if (i.status != null && !STATUS[i.status]) bad(`${it} has an unknown status`);
+      if (i.pct != null && !(typeof i.pct === 'number' && i.pct >= 0 && i.pct <= 100)) bad(`${it} has an invalid % complete`);
+      if (!optStr(i.owner) || !optStr(i.notes)) bad(`${it} has an owner or notes that are not text`);
+      if (i.deps != null && !(Array.isArray(i.deps) && i.deps.every(d => is(ID, d)))) bad(`${it} has invalid dependencies`);
+    });
+  });
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
+
+let state = load() || sample();
+const findWs = id => state.workstreams.find(w => w.id === id);
+const findItem = id => { for (const w of state.workstreams) { const i = w.items.find(x => x.id === id); if (i) return [w, i]; } return []; };
+const itemEnd = i => i.type === 'milestone' ? i.start : i.end;
+const allItems = () => state.workstreams.flatMap(w => w.items);
+const sorted = items => [...items].sort((a, b) => a.start.localeCompare(b.start) || itemEnd(a).localeCompare(itemEnd(b)));
+const removeDepRefs = ids => allItems().forEach(x => { if (x.deps) x.deps = x.deps.filter(d => !ids.includes(d)); });
+// Finish-to-start: an activity following an activity starts the next day; anything involving a milestone may share the day.
+function violates(predId, item) {
+  const [, p] = findItem(predId);
+  if (!p) return false;
+  const gap = p.type === 'activity' && item.type === 'activity' ? DAY : 0;
+  return toT(item.start) < toT(itemEnd(p)) + gap;
+}
+// Does item `fromId` depend, directly or indirectly, on `targetId`?
+function dependsOn(fromId, targetId, seen = new Set()) {
+  if (fromId === targetId) return true;
+  if (seen.has(fromId)) return false;
+  seen.add(fromId);
+  const [, x] = findItem(fromId);
+  return !!x && (x.deps || []).some(d => dependsOn(d, targetId, seen));
+}
+
+/* ---------- filters (kept in memory only, not saved) ---------- */
+const NO_FILTER = { owner: '', status: '', from: '', to: '' };
+const filt = { ...NO_FILTER };
+const filterOn = () => Object.values(filt).some(Boolean);
+function matches(i) {
+  if (filt.owner === '__none__' ? (i.owner || '').trim() : filt.owner && i.owner !== filt.owner) return false;
+  if (filt.status === 'open' ? i.status === 'complete' : filt.status && (STATUS[i.status] ? i.status : 'notstarted') !== filt.status) return false;
+  if (filt.from && itemEnd(i) < filt.from) return false;
+  if (filt.to && i.start > filt.to) return false;
+  return true;
+}
+
+function range(items) {
+  const ts = [toT(todayStr())];
+  if (filt.from) ts.push(toT(filt.from));
+  if (filt.to) ts.push(toT(filt.to));
+  items.forEach(i => ts.push(toT(i.start), toT(itemEnd(i))));
+  const a = new Date(Math.min(...ts)), b = new Date(Math.max(...ts));
+  return {
+    start: Date.UTC(a.getUTCFullYear(), a.getUTCMonth() - 1, 1),
+    end: Date.UTC(b.getUTCFullYear(), b.getUTCMonth() + 2, 1),
+  };
+}
+
+function render() {
+  $('#progName').value = state.name;
+  document.querySelectorAll('#zoom button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === state.zoom));
+  const px = fitPx || ZOOMS[state.zoom] || ZOOMS.month;
+
+  const owners = [...new Set(allItems().map(i => (i.owner || '').trim()).filter(Boolean))].sort();
+  $('#fOwner').innerHTML = `<option value="">All owners</option>${owners.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__none__">No owner</option>`;
+  $('#fOwner').value = filt.owner;
+  if ($('#fOwner').value !== filt.owner) filt.owner = '';   // that owner no longer exists
+  $('#fStatus').value = filt.status; $('#fFrom').value = filt.from; $('#fTo').value = filt.to;
+
+  const visible = state.workstreams.map(w => [w, sorted(w.items.filter(matches))]).filter(([, its]) => its.length || !filterOn());
+  const shown = visible.reduce((n, [, its]) => n + its.length, 0);
+  $('#fCount').textContent = filterOn() ? `Showing ${shown} of ${allItems().length}` : '';
+  $('#filterNote').textContent = filterOn() ? 'Filtered: ' + [
+    filt.owner && 'owner ' + (filt.owner === '__none__' ? '(none)' : filt.owner),
+    filt.status && (filt.status === 'open' ? 'not complete' : STATUS[filt.status].label),
+    filt.from && 'from ' + nice(filt.from), filt.to && 'to ' + nice(filt.to),
+  ].filter(Boolean).join(' · ') : '';
+
+  const { start, end } = range(visible.flatMap(([, its]) => its));
+  const W = (end - start) / DAY * px;
+  const X = t => (t - start) / DAY * px;
+
+  let months = '', grid = '';
+  for (let t = start; t < end;) {
+    const d = new Date(t);
+    const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+    const mw = (next - t) / DAY * px, mon = d.toLocaleString('en', { month: 'short', timeZone: 'UTC' }), yy = String(d.getUTCFullYear()).slice(2);
+    // Shorten labels in narrow months (zoomed out or fitted to a page): "Jan 27" > "Jan" > "J"; January shows the year instead.
+    const lbl = mw >= 44 ? `${mon} ${yy}` : d.getUTCMonth() === 0 ? (mw >= 30 ? `'${yy}` : yy) : mw >= 30 ? mon : mon[0];
+    months += `<div class="m" style="left:${X(t)}px;width:${mw}px">${lbl}</div>`;
+    grid += `<div class="grid" style="left:calc(var(--label) + ${X(t)}px)"></div>`;
+    t = next;
+  }
+  const today = toT(todayStr());
+  const todayLine = `<div class="todayline" style="left:calc(var(--label) + ${X(today) + px / 2}px)"><span>Today</span></div>`;
+
+  let rows = '';
+  visible.forEach(([w, items]) => {
+    const wi = state.workstreams.indexOf(w);
+    // Shades follow date order over all the workstream's activities, so filtering doesn't change an activity's colour.
+    const acts = sorted(w.items).filter(i => i.type === 'activity'), base = hsl(w.color);
+    let span = '';
+    if (items.length) {
+      const s = Math.min(...items.map(i => toT(i.start)));
+      const e = Math.max(...items.map(i => toT(itemEnd(i))));
+      span = `<div class="span" style="left:${X(s)}px;width:${((e - s) / DAY + 1) * px}px;background:${w.color}"></div>`;
+    }
+    rows += `<div class="row ws" style="--c:${esc(w.color)}">
+      <div class="label"><button class="chev" data-act="toggle" data-ws="${w.id}" aria-expanded="${!w.collapsed}" title="${w.collapsed ? 'Expand' : 'Collapse'}">${w.collapsed ? '▸' : '▾'}</button><span class="sw"></span><span class="name" data-act="editws" data-ws="${w.id}" title="Edit workstream" tabindex="0" role="button">${esc(w.name)}${w.collapsed ? ` <span class="cnt">(${items.length})</span>` : ''}</span>
+        <span class="tools">
+          <button data-act="up" data-ws="${w.id}" title="Move up" ${wi === 0 ? 'disabled' : ''}>↑</button>
+          <button data-act="down" data-ws="${w.id}" title="Move down" ${wi === state.workstreams.length - 1 ? 'disabled' : ''}>↓</button>
+          <button data-act="add" data-type="activity" data-ws="${w.id}" title="Add activity">+ Act</button>
+          <button data-act="add" data-type="milestone" data-ws="${w.id}" title="Add milestone">+ MS</button>
+        </span></div>
+      <div class="track" style="width:${W}px">${span}</div></div>`;
+    (w.collapsed ? [] : items).forEach(i => {
+      const s = toT(i.start), e = toT(itemEnd(i));
+      const days = (e - s) / DAY + 1;
+      const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)} · ${days}d`;
+      const preds = (i.deps || []).map(d => findItem(d)[1]).filter(Boolean);
+      const late = preds.filter(p => violates(p.id, i));
+      const warn = late.length ? ` <span class="warn" title="${esc('Starts before ' + late.map(p => p.name).join(', ') + ' finishes')}">⚠</span>` : '';
+      const S = st(i), pct = pctOf(i);
+      const meta = [dates, i.type === 'activity' ? pct + '%' : '', i.owner].filter(Boolean).join(' · ');
+      const tip = esc(`${i.name}\n${S.label}${i.type === 'activity' ? ' · ' + pct + '% complete' : ''}${i.owner ? '\nOwner: ' + i.owner : ''}\n${dates}${preds.length ? '\nAfter: ' + preds.map(p => p.name).join(', ') : ''}${i.notes ? '\n\n' + i.notes : ''}`);
+      const mark = i.type === 'milestone'
+        ? `<div class="ms" data-mark="${i.id}" style="left:${X(s) + px / 2}px;background:${S.color}" title="${tip}"></div><div class="msname" style="left:${X(s) + px / 2 + 14}px">${esc(i.name)}</div>`
+        : (c => `<div class="bar" data-mark="${i.id}" style="left:${X(s)}px;width:${days * px}px;background:${S.color}55;border:2px solid hsl(${c})" title="${tip}"><div class="done" style="width:${pct}%;background:${S.color}"></div></div>`)(tone(base, acts.indexOf(i), acts.length));
+      rows += `<div class="row item" data-act="edit" data-id="${i.id}" tabindex="0" role="button" aria-label="Edit ${esc(i.name)}">
+        <div class="label"><span class="nm"><span class="rag" style="background:${S.color}" title="${S.label}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</span><span class="dt">${esc(meta)}${warn}</span></div>
+        <div class="track" style="width:${W}px">${mark}</div></div>`;
+    });
+  });
+
+  $('#scroll').innerHTML = visible.length
+    ? `<div class="board" style="width:calc(var(--label) + ${W}px)">
+        <div class="row head"><div class="label">${esc(state.name)}</div><div class="track" style="width:${W}px">${months}</div></div>
+        ${grid}${today >= start && today < end ? todayLine : ''}${rows}<svg class="deps"></svg></div>`
+    : state.workstreams.length
+    ? `<div class="empty">Nothing matches these filters.<br><br><button data-act="clearf">Clear filters</button></div>`
+    : `<div class="empty">No workstreams yet.<br><br><button class="primary" data-act="addws">+ Add a workstream</button></div>`;
+  drawDeps();
+  return { start, px };
+}
+
+// Arrows from the end of each predecessor to the start of the item that depends on it.
+function drawDeps() {
+  const board = $('.board');
+  if (!board) return;
+  const svg = board.querySelector('svg.deps');
+  const b = board.getBoundingClientRect();
+  const marks = {};
+  board.querySelectorAll('[data-mark]').forEach(el => {
+    const r = el.getBoundingClientRect();
+    marks[el.dataset.mark] = { l: r.left - b.left, r: r.right - b.left, y: (r.top + r.bottom) / 2 - b.top,
+      rowBottom: el.closest('.row').getBoundingClientRect().bottom - b.top };
+  });
+  let paths = '';
+  allItems().forEach(i => (i.deps || []).forEach(pid => {
+    const p = marks[pid], s = marks[i.id];
+    if (!p || !s) return;
+    const x1 = p.r + 1, y1 = p.y, x2 = s.l - 1, y2 = s.y;
+    const d = x2 - x1 >= 14
+      ? `M${x1},${y1} H${x1 + 7} V${y2} H${x2}`
+      : `M${x1},${y1} h7 V${p.rowBottom} H${x2 - 10} V${y2} H${x2}`;   // successor starts before predecessor ends: route around
+    const bad = violates(pid, i);
+    paths += `<path d="${d}"${bad ? ' class="bad"' : ''} marker-end="url(#ah${bad ? 'Bad' : ''})"/>`;
+  }));
+  svg.setAttribute('width', board.offsetWidth);
+  svg.setAttribute('height', board.offsetHeight);
+  svg.innerHTML = `<defs>
+    <marker id="ah" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L8,4L0,8z" fill="#8a8f96" stroke="none"/></marker>
+    <marker id="ahBad" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L8,4L0,8z" fill="#b42318" stroke="none"/></marker>
+  </defs>${paths}`;
+}
+
+function scrollToToday() {
+  const { start, px } = render();
+  const sc = $('#scroll');
+  const labelW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--label'));
+  sc.scrollLeft = Math.max(0, (toT(todayStr()) - start) / DAY * px - (sc.clientWidth - labelW) / 3);
+}
+
+/* ---------- dialogs ---------- */
+const dlg = $('#dlg'), form = $('#form');
+
+function showErr(msg) { form.querySelector('.err').textContent = msg; }
+function actions(canDelete) {
+  return `<p class="err"></p><div class="actions">${canDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}
+    <span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Save</button></div>`;
+}
+
+function openItem(wsId, item, type) {
+  const isNew = !item;
+  const t = todayStr();
+  item = item || { id: uid(), type, name: '', start: t, end: addDays(t, 13), notes: '' };
+  form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} <span id="tLabel">${item.type}</span></h2>
+    <label>Name<input name="name" required value="${esc(item.name)}"></label>
+    <div class="two">
+      <label>Type<select name="type"><option value="activity">Activity</option><option value="milestone">Milestone</option></select></label>
+      <label>Workstream<select name="ws">${state.workstreams.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="two">
+      <label><span id="sLabel">Start</span><input type="date" name="start" required value="${item.start}"></label>
+      <label id="endField">End<input type="date" name="end" value="${item.end || addDays(item.start, 13)}"></label>
+    </div>
+    <div class="two">
+      <label>Status<select name="status">${Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('')}</select></label>
+      <label id="pctField">% complete<input type="number" name="pct" min="0" max="100" step="5" value="${item.pct || 0}"></label>
+    </div>
+    <label>Owner<input name="owner" value="${esc(item.owner)}"></label>
+    <label>Depends on (must finish first)</label>
+    <div class="deplist">${depOptions(item)}</div><br>
+    <label>Notes<textarea name="notes">${esc(item.notes)}</textarea></label>${actions(!isNew)}`;
+  form.type.value = item.type;
+  form.ws.value = wsId;
+  form.status.value = STATUS[item.status] ? item.status : 'notstarted';
+  form.status.onchange = () => { if (form.status.value === 'complete') form.pct.value = 100; };
+  const syncType = () => {
+    const ms = form.type.value === 'milestone';
+    $('#endField').style.visibility = ms ? 'hidden' : '';
+    $('#pctField').style.visibility = ms ? 'hidden' : '';
+    $('#sLabel').textContent = ms ? 'Date' : 'Start';
+    $('#tLabel').textContent = form.type.value;
+  };
+  form.type.onchange = syncType; syncType();
+  form.start.onchange = () => { if (form.end.value < form.start.value) form.end.value = form.start.value; };
+
+  form.onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const v = Object.fromEntries(fd);
+    const deps = fd.getAll('deps');
+    if (!v.name.trim()) return showErr('Give it a name.');
+    if (v.type === 'activity' && (!v.end || v.end < v.start)) return showErr('End date must be on or after the start date.');
+    const loop = deps.map(d => findItem(d)[1]).find(p => dependsOn(p.id, item.id));
+    if (loop) return showErr(`"${loop.name}" already depends on this, so that would make a loop.`);
+    const upd = { id: item.id, type: v.type, name: v.name.trim(), start: v.start, notes: v.notes, deps, status: v.status, owner: v.owner.trim() };
+    if (v.type === 'activity') { upd.end = v.end; upd.pct = Math.min(100, Math.max(0, Math.round(+v.pct || 0))); }
+    const [oldWs] = findItem(item.id);
+    if (oldWs) oldWs.items = oldWs.items.filter(x => x.id !== item.id);
+    findWs(v.ws).items.push(upd);
+    commit();
+  };
+  const del = form.querySelector('[data-del]');
+  if (del) del.onclick = () => {
+    if (!confirm(`Delete "${item.name}"?`)) return;
+    const [w] = findItem(item.id);
+    w.items = w.items.filter(x => x.id !== item.id);
+    removeDepRefs([item.id]);
+    commit();
+  };
+  dlg.showModal();
+  form.name.focus();
+}
+
+function depOptions(item) {
+  const chosen = new Set(item.deps || []);
+  const html = state.workstreams.map(w => {
+    const its = w.items.filter(x => x.id !== item.id).sort((a, b) => a.start.localeCompare(b.start));
+    if (!its.length) return '';
+    return `<div class="dg">${esc(w.name)}</div>` + its.map(x =>
+      `<label class="ck"><input type="checkbox" name="deps" value="${x.id}"${chosen.has(x.id) ? ' checked' : ''}>${x.type === 'milestone' ? '◆ ' : ''}${esc(x.name)}<span>ends ${nice(itemEnd(x))}</span></label>`).join('');
+  }).join('');
+  return html || '<div class="dg">Nothing else to depend on yet.</div>';
+}
+
+function openWs(ws) {
+  const isNew = !ws;
+  ws = ws || { id: uid(), name: '', color: COLORS[state.workstreams.length % COLORS.length], items: [] };
+  form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} workstream</h2>
+    <label>Name<input name="name" required value="${esc(ws.name)}"></label>
+    <label>Colour<input type="color" name="color" value="${ws.color}"></label>${actions(!isNew)}`;
+  form.onsubmit = e => {
+    e.preventDefault();
+    const name = form.name.value.trim();
+    if (!name) return showErr('Give it a name.');
+    const target = isNew ? ws : findWs(ws.id) || ws;   // state may have been reloaded from another tab while the form was open
+    target.name = name; target.color = form.color.value;
+    if (isNew) state.workstreams.push(ws);
+    commit();
+  };
+  const del = form.querySelector('[data-del]');
+  if (del) del.onclick = () => {
+    const n = ws.items.length;
+    if (!confirm(`Delete workstream "${ws.name}"${n ? ` and its ${n} item${n > 1 ? 's' : ''}` : ''}?`)) return;
+    state.workstreams = state.workstreams.filter(w => w.id !== ws.id);
+    removeDepRefs(ws.items.map(x => x.id));
+    commit();
+  };
+  dlg.showModal();
+  form.name.focus();
+}
+
+function commit() { save(); refresh(); dlg.close(); }
+
+form.addEventListener('click', e => { if (e.target.matches('[data-cancel]')) dlg.close(); });
+
+/* ---------- board interactions ---------- */
+$('#scroll').addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const { act, ws, id, type } = el.dataset;
+  const L = state.workstreams, i = L.findIndex(w => w.id === ws);
+  if (act === 'edit') { const [w, item] = findItem(id); openItem(w.id, item); }
+  else if (act === 'editws') openWs(findWs(ws));
+  else if (act === 'add') openItem(ws, null, type);
+  else if (act === 'addws') openWs();
+  else if (act === 'up' && i > 0) { [L[i - 1], L[i]] = [L[i], L[i - 1]]; save(); render(); }
+  else if (act === 'down' && i < L.length - 1) { [L[i + 1], L[i]] = [L[i], L[i + 1]]; save(); render(); }
+  else if (act === 'toggle') { L[i].collapsed = !L[i].collapsed; save(); render(); }
+  else if (act === 'clearf') { Object.assign(filt, NO_FILTER); refit(); }
+});
+
+$('#fStatus').innerHTML = '<option value="">All statuses</option><option value="open">Not complete</option>' +
+  Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');
+$('#filters').addEventListener('change', () => {
+  Object.assign(filt, { owner: $('#fOwner').value, status: $('#fStatus').value, from: $('#fFrom').value, to: $('#fTo').value });
+  refit();
+});
+$('#fNext3').onclick = () => { filt.from = todayStr(); filt.to = addDays(filt.from, 91); refit(); };
+$('#fClear').onclick = () => { Object.assign(filt, NO_FILTER); refit(); };
+const collapseAll = c => { state.workstreams.forEach(w => w.collapsed = c); save(); render(); };
+$('#collapseAll').onclick = () => collapseAll(true);
+$('#expandAll').onclick = () => collapseAll(false);
+// After a filter change: show the start of the chosen window, or today if none.
+function refit() { if (filt.from) { render(); $('#scroll').scrollLeft = 0; } else scrollToToday(); }
+
+/* ---------- views & highlight report ---------- */
+let view = 'plan';
+const rep = { asAt: '', weeks: 8, since: '' };
+function setView(v) {
+  view = v;
+  document.body.classList.toggle('reporting', v === 'report');
+  $('#report').hidden = v !== 'report';
+  document.querySelectorAll('#view button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  v === 'report' ? renderReport() : scrollToToday();
+}
+function refresh() { view === 'report' ? renderReport() : render(); }
+$('#view').addEventListener('click', e => { if (e.target.dataset.v) setView(e.target.dataset.v); });
+
+const dur = i => (toT(itemEnd(i)) - toT(i.start)) / DAY + 1;
+function reportData() {
+  const asAt = rep.asAt || todayStr(), since = rep.since || addDays(asAt, -28), ahead = addDays(asAt, rep.weeks * 7);
+  const all = state.workstreams.flatMap(w => w.items.map(i => ({ w, i }))).sort((a, b) => a.i.start.localeCompare(b.i.start));
+  const open = all.filter(x => x.i.status !== 'complete');
+  const why = i => [
+    i.status === 'offtrack' && 'Off track',
+    i.status === 'atrisk' && 'At risk',
+    itemEnd(i) < asAt && (i.type === 'milestone' ? 'Date has passed' : 'Past its end date'),
+    i.type === 'activity' && i.start < asAt && st(i) === STATUS.notstarted && 'Should have started',
+    (i.deps || []).some(d => violates(d, i)) && 'Starts before a predecessor ends',
+  ].filter(Boolean).join('; ');
+  return { asAt, since, ahead, all, sections: [
+    { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
+    { title: `Milestones due by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'milestone' && x.i.start >= asAt && x.i.start <= ahead) },
+    { title: `Activities starting by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'activity' && x.i.start >= asAt && x.i.start <= ahead) },
+    // shortcut: no completion date is recorded, so "completed since" means marked complete with an end date on/after the last report; upgrade with change history.
+    { title: `Completed since ${nice(since)}`, rows: all.filter(x => x.i.status === 'complete' && itemEnd(x.i) >= since) },
+  ]};
+}
+
+function reportTable(rows, withWhy) {
+  if (!rows.length) return '<p class="none">None.</p>';
+  return `<div class="tw"><table><thead><tr><th>Item</th><th>Workstream</th><th>Dates</th><th>Status</th><th>Owner</th>${withWhy ? '<th>Why</th>' : ''}</tr></thead><tbody>${rows.map(({ w, i, why }) => {
+    const S = st(i);
+    const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`;
+    return `<tr data-id="${i.id}" tabindex="0"><td>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</td><td>${esc(w.name)}</td><td>${dates}</td>
+      <td><span class="rag" style="background:${S.color}"></span>${S.label}${i.type === 'activity' ? ' · ' + pctOf(i) + '%' : ''}</td><td>${esc(i.owner)}</td>${withWhy ? `<td>${esc(why)}</td>` : ''}</tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+function renderReport() {
+  $('#progName').value = state.name;
+  const d = reportData();
+  $('#rAsAt').value = d.asAt; $('#rSince').value = d.since; $('#rWeeks').value = String(rep.weeks);
+  const acts = d.all.filter(x => x.i.type === 'activity');
+  const totalDays = acts.reduce((n, x) => n + dur(x.i), 0);
+  const overall = totalDays ? Math.round(acts.reduce((n, x) => n + dur(x.i) * pctOf(x.i), 0) / totalDays) : 0;
+  const tiles = `<div class="tile"><b>${overall}%</b>complete, weighted by duration</div>` +
+    Object.values(STATUS).map(s => `<div class="tile"><b>${d.all.filter(x => st(x.i) === s).length}</b><span class="rag" style="background:${s.color}"></span>${s.label}</div>`).join('');
+  $('#rBody').innerHTML = `<h2>Highlight report</h2>
+    <p class="sub">As at ${nice(d.asAt)} · looking ahead to ${nice(d.ahead)} · changes since ${nice(d.since)}</p>
+    <div class="tiles">${tiles}</div>` +
+    d.sections.map(s => `<h3>${esc(s.title)} <span class="cnt">(${s.rows.length})</span></h3>${reportTable(s.rows, s.withWhy)}`).join('');
+}
+
+$('#report').addEventListener('change', e => {
+  if (!e.target.closest('.rcontrols')) return;
+  Object.assign(rep, { asAt: $('#rAsAt').value, weeks: +$('#rWeeks').value || 8, since: $('#rSince').value });
+  renderReport();
+});
+$('#rBody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (tr) { const [w, item] = findItem(tr.dataset.id); openItem(w.id, item); }
+});
+$('#rCsv').onclick = () => {
+  const d = reportData();
+  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Why', 'Notes']];
+  d.sections.forEach(s => s.rows.forEach(({ w, i, why }) => {
+    const act = i.type === 'activity';
+    rows.push([d.asAt, s.title, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '', st(i).label, act ? pctOf(i) : '', i.owner, why || '', i.notes]);
+  }));
+  download(`-report-${d.asAt}.csv`, csvBlob(rows));
+};
+
+$('#progName').addEventListener('change', e => { state.name = e.target.value.trim() || 'Programme'; save(); refresh(); });
+$('#zoom').addEventListener('click', e => { if (e.target.dataset.z) { state.zoom = e.target.dataset.z; save(); scrollToToday(); } });
+$('#toToday').onclick = scrollToToday;
+$('#addWs').onclick = () => openWs();
+/* ---------- drop-down menus (native popovers: click outside or Esc closes them) ---------- */
+document.querySelectorAll('.menu').forEach(m => {
+  // Popovers open centred by default; place each under its button, right-aligned, kept on screen.
+  m.addEventListener('toggle', e => {
+    if (e.newState !== 'open') return;
+    const b = $(`[popovertarget="${m.id}"]`).getBoundingClientRect();
+    m.style.top = b.bottom + 4 + 'px';
+    m.style.left = Math.max(8, Math.min(b.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+  });
+  m.addEventListener('click', e => { if (e.target.closest('button')) m.hidePopover(); });
+});
+// Print items run after the menu has closed (setTimeout), so the open menu isn't caught in the printout.
+document.querySelectorAll('[data-print]').forEach(b => b.onclick = () => { printFit = b.dataset.print; setTimeout(() => window.print()); });
+
+/* ---------- print: optional fit-to-width ---------- */
+// Usable A4 width in CSS px (96/inch) with 10mm margins each side.
+const PAGE_W = { landscape: 277 / 25.4 * 96, portrait: 190 / 25.4 * 96 };
+// printFit is set by the Print menu for one print only; Ctrl+P prints at actual size.
+let printFit = '', fitPx = null, savedScroll = 0;
+// Redraw the plan with a day width that fills the page, then restore afterwards.
+addEventListener('beforeprint', () => {
+  const fit = printFit;
+  if (view !== 'plan' || !PAGE_W[fit]) return;
+  savedScroll = $('#scroll').scrollLeft;
+  const labelW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--label'));
+  const visibleItems = state.workstreams.flatMap(w => w.items.filter(matches));
+  const { start, end } = range(visibleItems);
+  fitPx = (PAGE_W[fit] - labelW - 4) / ((end - start) / DAY);
+  $('#pageSize').textContent = `@page{size:A4 ${fit};margin:10mm}`;
+  render();
+});
+addEventListener('afterprint', () => {
+  printFit = '';
+  if (fitPx === null) return;
+  fitPx = null;
+  $('#pageSize').textContent = '';
+  render();
+  $('#scroll').scrollLeft = savedScroll;
+});
+
+function download(ext, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = ((state.name || 'programme').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'programme') + ext;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+$('#export').onclick = () => download('.json', new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+
+// Quote every cell; prefix a leading = + - @ so Excel doesn't run it as a formula.
+const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+// BOM so Excel reads it as UTF-8
+const csvBlob = rows => new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' });
+$('#exportCsv').onclick = () => {
+  const rows = [['Programme', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Days', 'Status', '% complete', 'Owner', 'Depends on', 'Starts before predecessor ends', 'Notes']];
+  state.workstreams.forEach(w => sorted(w.items).forEach(i => {
+    const preds = (i.deps || []).map(d => findItem(d)[1]).filter(Boolean);
+    const act = i.type === 'activity';
+    rows.push([state.name, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '',
+      act ? (toT(i.end) - toT(i.start)) / DAY + 1 : '', st(i).label, act ? pctOf(i) : '', i.owner,
+      preds.map(p => p.name).join('; '), preds.some(p => violates(p.id, i)) ? 'Yes' : '', i.notes]);
+  }));
+  download('.csv', csvBlob(rows));
+};
+$('#legend').innerHTML = Object.values(STATUS).map(s => `<span><span class="rag" style="background:${s.color}"></span>${s.label}</span>`).join('');
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const s = JSON.parse(await f.text());
+    checkPlan(s);
+    if (!confirm(`Replace the current plan with "${s.name || f.name}"?`)) return;
+    state = s; save(); view === 'report' ? renderReport() : scrollToToday();
+  } catch (err) { alert('Could not import that file: ' + err.message); }
+};
+
+/* ---------- Add from JSON: merge a snippet (format documented in the comment at the top of this file) ---------- */
+// Returns a copy of the plan with the snippet merged in; throws with a readable message if anything is wrong.
+function mergeSnippet(snip) {
+  const bad = m => { throw new Error(m); };
+  if (!snip || typeof snip !== 'object' || !Array.isArray(snip.workstreams)) bad('Expected an object like { "workstreams": [ … ] }.');
+  const next = JSON.parse(JSON.stringify(state));
+  const added = [], localIds = new Map();
+  let newWs = 0;
+  snip.workstreams.forEach((sw, n) => {
+    if (!sw || typeof sw.name !== 'string' || !sw.name.trim()) bad(`Workstream ${n + 1} needs a "name".`);
+    const key = sw.name.trim().toLowerCase();
+    let w = next.workstreams.find(x => x.name.trim().toLowerCase() === key);
+    if (!w) {
+      w = { id: uid(), name: sw.name.trim(), color: sw.color ?? COLORS[next.workstreams.length % COLORS.length], items: [] };
+      next.workstreams.push(w);
+      newWs++;
+    }
+    if (sw.items != null && !Array.isArray(sw.items)) bad(`"items" in workstream "${sw.name}" must be a list.`);
+    (sw.items || []).forEach((si, k) => {
+      if (!si || typeof si !== 'object' || typeof si.name !== 'string' || !si.name.trim()) bad(`Item ${k + 1} in workstream "${sw.name}" needs a "name".`);
+      const item = { id: uid(), type: si.type, name: si.name.trim(), start: si.start, notes: si.notes ?? '', deps: [] };
+      if (si.type === 'activity') item.end = si.end;
+      for (const f of ['status', 'pct', 'owner']) if (si[f] != null) item[f] = si[f];
+      if (si.id != null) {
+        if (localIds.has(String(si.id))) bad(`Two items in the snippet use the id "${si.id}".`);
+        localIds.set(String(si.id), item.id);
+      }
+      w.items.push(item);
+      added.push([item, si.dependsOn ?? si.deps]);
+    });
+  });
+
+  const existing = state.workstreams.flatMap(w => w.items);
+  const one = (list, d) => {
+    if (list.length > 1) bad(`More than one item is named "${d}"; use an id instead.`);
+    return list[0]?.id;
+  };
+  added.forEach(([item, deps]) => {
+    if (deps == null) return;
+    if (!Array.isArray(deps)) bad(`"dependsOn" of "${item.name}" must be a list.`);
+    item.deps = deps.map(d => {
+      if (typeof d !== 'string') bad(`"dependsOn" of "${item.name}" must contain text.`);
+      return localIds.get(d) ?? existing.find(x => x.id === d)?.id
+        ?? one(added.map(([x]) => x).filter(x => x.name === d), d)
+        ?? one(existing.filter(x => x.name === d), d)
+        ?? bad(`"${item.name}" depends on "${d}", which isn't in the snippet or the plan.`);
+    });
+  });
+
+  checkPlan(next);
+  // Only new items have new dependencies, so any loop must pass through one of them.
+  const byId = new Map(next.workstreams.flatMap(w => w.items).map(x => [x.id, x]));
+  const visiting = new Set(), done = new Set();
+  const visit = x => {
+    if (done.has(x.id)) return;
+    if (visiting.has(x.id)) bad(`The dependencies loop back to "${x.name}".`);
+    visiting.add(x.id);
+    (x.deps || []).forEach(d => byId.has(d) && visit(byId.get(d)));
+    visiting.delete(x.id);
+    done.add(x.id);
+  };
+  added.forEach(([x]) => visit(x));
+  return { next, items: added.length, newWs };
+}
+
+function openSnippet() {
+  form.innerHTML = `<h2>Add from JSON</h2>
+    <label>Paste JSON. Workstreams are matched by name; items are always added as new. The format is described in a comment at the top of this file.
+      <textarea name="json" rows="12" spellcheck="false" style="font:12px ui-monospace,monospace"
+        placeholder='{"workstreams":[{"name":"Delivery","items":[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"}]}]}'></textarea></label>
+    <label>…or load a .json file<input type="file" name="snipFile" accept=".json,application/json"></label>
+    <p class="err"></p>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to plan</button></div>`;
+  form.snipFile.onchange = async e => { const f = e.target.files[0]; if (f) form.json.value = await f.text(); };
+  form.onsubmit = e => {
+    e.preventDefault();
+    let snip, r;
+    try { snip = JSON.parse(form.json.value); } catch (err) { return showErr('That isn\'t valid JSON: ' + err.message); }
+    try { r = mergeSnippet(snip); } catch (err) { return showErr(err.message); }
+    state = r.next;
+    save(); refresh();
+    form.innerHTML = `<h2>Added</h2><p>${r.items} item${r.items === 1 ? '' : 's'} added${r.newWs ? `, in ${r.newWs} new workstream${r.newWs === 1 ? '' : 's'}` : ''}.</p>
+      <div class="actions"><span class="sp"></span><button class="primary" data-cancel>Done</button></div>`;
+    form.onsubmit = ev => { ev.preventDefault(); dlg.close(); };
+  };
+  dlg.showModal();
+  form.json.focus();
+}
+$('#addJson').onclick = openSnippet;
+
+// Another tab saved this plan: take its copy, so this tab doesn't later overwrite it with stale data.
+addEventListener('storage', e => {
+  if (e.key !== KEY || e.newValue === null) return;
+  const s = load();
+  if (s) { state = s; refresh(); }
+});
+
+// Rows that open the edit form on click also open it with Enter or Space.
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.row.item, .ws .name, #report tr[data-id]')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+
+setView('plan');
+</script>
+</body>
+</html>

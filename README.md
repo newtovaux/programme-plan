@@ -1,0 +1,147 @@
+# Programme Plan
+
+A planning tool that runs from a single HTML file. It shows the sequence of activities and milestones in a programme of work, as a timeline grouped into workstreams. It has dependency arrows, RAG status (red, amber, green), filters, a highlight report, and CSV export.
+
+There is nothing to install and no server. It needs no internet connection, because everything lives in `programme-plan.html`.
+
+## Quick start
+
+1. Open `programme-plan.html` in a recent browser (Chrome, Edge, Firefox or Safari from 2024 or later).
+2. Rename the programme by clicking its name at the top left.
+3. Add a workstream with **+ Workstream**, then add activities (**+ Act**) and milestones (**+ MS**) on its row.
+4. Click any activity, milestone or workstream name to edit it.
+
+On first open the app shows example data. Edit or delete it.
+
+## How a plan is organised
+
+```
+Programme  (one per file)
+└── Workstream          name, colour
+    ├── Activity        start and end dates, status, % complete, owner, notes, dependencies
+    └── Milestone       a single date, status, owner, notes, dependencies
+```
+
+## Features
+
+**Timeline**
+- Activities are bars and milestones are diamonds, in date order within each workstream.
+- The bar fill shows status and progress: a pale bar for the full length, a solid part for % complete.
+- The bar outline is a shade of the workstream colour. Earlier activities are darker, later ones lighter.
+- A summary bar on each workstream row shows its overall span.
+- Zoom by weeks, months or quarters. **Today** scrolls to the current date, which is marked with an orange line.
+- The ▸/▾ arrows collapse a workstream to its summary bar. There are also **Collapse all** and **Expand all**.
+
+**Dependencies**
+- In an item's edit form, tick the items that must finish before it can start. Links can cross workstreams.
+- An arrow runs from the end of each predecessor to the start of the item that depends on it.
+- If an item is scheduled to start before its predecessor finishes, its arrow turns red and dashed and a ⚠ appears next to its dates.
+- Dependency loops (A after B after A) are refused.
+
+**Status**
+- Each item has a status: Not started, On track, At risk, Off track or Complete.
+- Activities also have a % complete. Setting the status to Complete sets it to 100%.
+- Each item can have an owner.
+
+**Filters** (above the timeline)
+- Filter by owner (including "No owner"), by status (including "Not complete"), and by a From and To date range.
+- **Next 3 months** sets the date range for you. **Clear filters** removes them all.
+- Filters are not saved. A printed plan says which filters were on.
+
+**Highlight report** (the **Plan | Report** switch)
+- Choose an *As at* date, a look-ahead period of 4, 6, 8 or 12 weeks, and a *Last report* date.
+- Headline figures: overall % complete (weighted by duration) and a count of items at each status.
+- Sections:
+  - *Needs attention*, with the reason for each item;
+  - *Milestones due*;
+  - *Activities starting*;
+  - *Completed since last report*.
+- Click a row to edit that item. Export the report with **Export report CSV**.
+
+**File menu**
+
+| Item | What it does |
+|---|---|
+| Export JSON | Saves the whole plan. Use it for backups and for sharing. |
+| Export CSV | Saves one row per item, for Excel. |
+| Add from JSON… | Merges workstreams and items from a JSON snippet into the current plan. See below. |
+| Import JSON… | Replaces the whole plan with an exported JSON file. |
+
+**Print menu**
+- **Print** prints at actual size.
+- **Fit to width, A4 landscape** and **Fit to width, A4 portrait** shrink the timeline to fit one page width.
+- Ctrl+P always prints at actual size.
+
+**Keyboard**: Tab reaches the rows. Enter or Space opens the edit form.
+
+## Where your data is saved
+
+The plan is saved automatically in the browser's local storage. Keep in mind:
+
+- **It belongs to this browser on this computer.** Another browser, another computer or another user won't see it. Use **Export JSON** to back it up or share it.
+- **It is tied to the file's location.** Each copy of `programme-plan.html` keeps its own plan. If you **move or rename the file, it opens empty**. Your plan isn't deleted; it's still stored under the old location.
+
+  To move the file safely:
+  1. **File → Export JSON**.
+  2. Move the file.
+  3. Open it and use **File → Import JSON…**.
+
+- **Clearing browsing data deletes the plan.** Export regularly.
+- If the plan is open in two tabs, saving in one tab updates the other.
+
+## Adding work from JSON (including from an AI agent)
+
+**File → Add from JSON…** takes a snippet like this:
+
+```json
+{
+  "workstreams": [
+    {
+      "name": "Delivery",
+      "items": [
+        { "id": "pilot", "type": "activity", "name": "Pilot in two areas",
+          "start": "2027-02-01", "end": "2027-03-31", "owner": "Delivery Lead",
+          "dependsOn": ["Build phase 1"] },
+        { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31",
+          "dependsOn": ["pilot"] }
+      ]
+    }
+  ]
+}
+```
+
+- Workstreams are matched by name, ignoring capitals. An unmatched name creates a new workstream.
+- Items are always added as new, so adding the same snippet twice creates duplicates.
+- Each `dependsOn` entry can be one of:
+  - a local `id` given to another item in the same snippet;
+  - the id of an item already in the plan;
+  - the exact name of an item (it must match exactly one).
+- Dates are `YYYY-MM-DD`. An activity's `end` is its last day. A milestone has `start` only.
+- The whole snippet is checked first. If anything is wrong, nothing is added and the message says which item is the problem.
+
+**The full specification** of both formats, the snippet and the full export, is in a comment at the very top of `programme-plan.html`. It lists every field, the allowed values and the rules. To have another AI agent generate work for the plan:
+
+> Read the JSON format comment at the top of `programme-plan.html`, then produce a **format A snippet** for the following activities: …
+
+Paste the result into **Add from JSON…**.
+
+## Limitations
+
+- One programme per file, saved in one browser. There is no shared editing, so pass Export JSON files around instead.
+- Dependencies only warn. Moving an activity doesn't move the items that depend on it.
+- *Completed since last report* is approximate. The app doesn't record when something was marked complete, so it uses the item's end date.
+- There is no baseline, slippage tracking or change history yet.
+- Fit-to-width printing assumes A4 paper with 10 mm margins.
+- The report settings and the filters are not saved between sessions.
+
+## For developers
+
+- **One file:** `programme-plan.html` holds the HTML, the CSS and plain JavaScript. There is no build step, no framework and no dependencies.
+- **Data:** one `state` object, saved to `localStorage` under the key `programme-plan-v1:<file path>`. Its shape is the same as Export JSON (format B in the top-of-file comment).
+- **Validation:** `checkPlan()` checks every imported value that ends up in the page or in date calculations. Imported files are treated as untrusted. `mergeSnippet()` turns a snippet into full-format items, resolves dependencies, then runs `checkPlan()` and a dependency-loop check before anything is saved.
+- **Drawing:** `render()` builds the timeline and `drawDeps()` draws the arrows as SVG over it. `renderReport()` builds the report.
+- **Tests:** there is no test suite in the repository. Changes have been checked by loading the page in headless Chrome and running assertions against the page's own functions, e.g.:
+
+  ```sh
+  google-chrome --headless=new --virtual-time-budget=2000 --dump-dom file://$PWD/programme-plan.html
+  ```
