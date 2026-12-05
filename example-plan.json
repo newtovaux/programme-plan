@@ -1,0 +1,68 @@
+{
+  "name": "Lantern Bay Ferry Terminal Upgrade (fictional example)",
+  "zoom": "month",
+  "workstreams": [
+    {
+      "id": "gov",
+      "name": "Governance",
+      "color": "#2f5d8a",
+      "collapsed": false,
+      "items": [
+        { "id": "g1", "type": "milestone", "name": "Business case approved", "start": "2026-05-15", "status": "complete", "owner": "Programme Board", "notes": "", "deps": [] },
+        { "id": "g2", "type": "activity", "name": "Mobilise programme team", "start": "2026-05-18", "end": "2026-07-31", "status": "complete", "pct": 100, "owner": "Programme Director", "notes": "", "deps": ["g1"] },
+        { "id": "g3", "type": "milestone", "name": "Stage gate 1: design sign-off", "start": "2026-11-30", "status": "complete", "owner": "Programme Board", "notes": "", "deps": ["d3"] },
+        { "id": "g4", "type": "milestone", "name": "Stage gate 2: ready to operate", "start": "2027-09-30", "status": "notstarted", "owner": "Programme Board", "notes": "", "deps": ["o4", "c5"] },
+        { "id": "g5", "type": "activity", "name": "Benefits tracking", "start": "2027-10-01", "end": "2028-03-31", "status": "notstarted", "pct": 0, "owner": "PMO Lead", "notes": "Quarterly report to the board on passenger numbers and dwell times.", "deps": ["g4"] }
+      ]
+    },
+    {
+      "id": "des",
+      "name": "Design",
+      "color": "#7a4fa0",
+      "collapsed": false,
+      "items": [
+        { "id": "d1", "type": "activity", "name": "Site surveys", "start": "2026-08-03", "end": "2026-09-11", "status": "complete", "pct": 100, "owner": "Design Lead", "notes": "Includes tidal and seabed survey.", "deps": ["g2"] },
+        { "id": "d2", "type": "activity", "name": "Outline design", "start": "2026-09-14", "end": "2026-10-30", "status": "complete", "pct": 100, "owner": "Design Lead", "notes": "", "deps": ["d1"] },
+        { "id": "d3", "type": "activity", "name": "Detailed design", "start": "2026-11-02", "end": "2026-11-27", "status": "complete", "pct": 100, "owner": "Design Lead", "notes": "", "deps": ["d2"] },
+        { "id": "d4", "type": "activity", "name": "Signage and wayfinding design", "start": "2026-12-01", "end": "2027-02-26", "status": "ontrack", "pct": 10, "owner": "Design Lead", "notes": "", "deps": ["g3"] }
+      ]
+    },
+    {
+      "id": "pro",
+      "name": "Procurement",
+      "color": "#b06a1f",
+      "collapsed": false,
+      "items": [
+        { "id": "p1", "type": "activity", "name": "Tender for main contractor", "start": "2026-09-14", "end": "2026-11-27", "status": "complete", "pct": 100, "owner": "Commercial Manager", "notes": "", "deps": ["d1"] },
+        { "id": "p2", "type": "milestone", "name": "Main contract awarded", "start": "2026-12-11", "status": "atrisk", "owner": "Commercial Manager", "notes": "Standstill period may slip if a bidder challenges.", "deps": ["p1", "g3"] },
+        { "id": "p3", "type": "activity", "name": "Procure ticket gates", "start": "2026-12-01", "end": "2027-03-31", "status": "ontrack", "pct": 15, "owner": "Commercial Manager", "notes": "", "deps": ["g3"] }
+      ]
+    },
+    {
+      "id": "con",
+      "name": "Construction",
+      "color": "#3f7d5a",
+      "collapsed": false,
+      "items": [
+        { "id": "c1", "type": "activity", "name": "Contractor mobilisation", "start": "2027-01-04", "end": "2027-01-29", "status": "notstarted", "pct": 0, "owner": "Main Contractor", "notes": "", "deps": ["p2"] },
+        { "id": "c2", "type": "activity", "name": "Pier strengthening", "start": "2027-02-01", "end": "2027-05-28", "status": "notstarted", "pct": 0, "owner": "Main Contractor", "notes": "Marine works only allowed outside the March bird-nesting window.", "deps": ["c1"] },
+        { "id": "c3", "type": "activity", "name": "Terminal building fit-out", "start": "2027-03-01", "end": "2027-07-30", "status": "notstarted", "pct": 0, "owner": "Main Contractor", "notes": "", "deps": ["c1"] },
+        { "id": "c4", "type": "activity", "name": "Install ticket gates", "start": "2027-06-01", "end": "2027-07-16", "status": "notstarted", "pct": 0, "owner": "Main Contractor", "notes": "", "deps": ["p3", "c2"] },
+        { "id": "c5", "type": "milestone", "name": "Practical completion", "start": "2027-08-13", "status": "notstarted", "owner": "Main Contractor", "notes": "", "deps": ["c3", "c4"] }
+      ]
+    },
+    {
+      "id": "ops",
+      "name": "Operations readiness",
+      "color": "#a83f4a",
+      "collapsed": false,
+      "items": [
+        { "id": "o1", "type": "activity", "name": "Write new operating procedures", "start": "2027-01-04", "end": "2027-04-30", "status": "notstarted", "pct": 0, "owner": "Operations Manager", "notes": "", "deps": [] },
+        { "id": "o2", "type": "activity", "name": "Recruit extra terminal staff", "start": "2027-03-01", "end": "2027-06-30", "status": "notstarted", "pct": 0, "owner": "HR Partner", "notes": "Six posts.", "deps": [] },
+        { "id": "o3", "type": "activity", "name": "Staff training", "start": "2027-07-19", "end": "2027-08-27", "status": "notstarted", "pct": 0, "owner": "Operations Manager", "notes": "", "deps": ["o1", "o2", "c4"] },
+        { "id": "o4", "type": "activity", "name": "Trial operations", "start": "2027-08-30", "end": "2027-09-24", "status": "notstarted", "pct": 0, "owner": "Operations Manager", "notes": "", "deps": ["o3", "c5"] },
+        { "id": "o5", "type": "milestone", "name": "New terminal opens to passengers", "start": "2027-10-04", "status": "notstarted", "owner": "Operations Manager", "notes": "", "deps": ["g4"] }
+      ]
+    }
+  ]
+}
