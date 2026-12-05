@@ -148,4 +148,4 @@ Paste the result into **Add from JSON…**.
     --virtual-time-budget=3000 --dump-dom "file://$PWD/test.html" | grep -A99 '<pre'
   ```
 
-  The last line says `ALL PASS` or how many tests failed. You can also open `test.html` in a browser that allows file access, for example Firefox. The test functions must be `function` declarations, so that the test can reach them on `window`.
+  The last line says `ALL PASS` or how many tests failed. The test functions must be `function` declarations, so that the test can reach them on `window`.
