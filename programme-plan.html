@@ -105,6 +105,7 @@ main{padding:16px 20px}
 .head .label{z-index:6;font-weight:600;color:var(--muted);font-size:12px}
 .m{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);font-size:11px;color:var(--muted);padding:8px 4px;white-space:nowrap;overflow:hidden}
 .grid{position:absolute;top:0;bottom:0;border-left:1px solid var(--soft);z-index:0;pointer-events:none}
+.wkend{position:absolute;top:0;bottom:0;background:rgba(47,93,138,.07);z-index:0;pointer-events:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .todayline{position:absolute;top:0;bottom:0;border-left:2px solid var(--today);z-index:2;pointer-events:none}
 .todayline span{position:sticky;top:0;display:block;background:var(--today);color:#fff;font-size:10px;padding:1px 4px;border-radius:0 3px 3px 0;width:max-content}
 .ws{background:var(--soft)}
@@ -481,6 +482,14 @@ function render() {
     months += `<div class="m" style="left:${X(t)}px;width:${mw}px">${lbl}</div>`;
     grid += `<div class="grid" style="left:calc(var(--label) + ${X(t)}px)"></div>`;
     t = next;
+  }
+  // Shade Saturday + Sunday as one band each. Skipped when zoomed out so far that the bands would only add noise.
+  if (px >= 4) {
+    const first = start - DAY;   // so a Sunday on the first day is still covered
+    for (let t = first + ((6 - new Date(first).getUTCDay() + 7) % 7) * DAY; t < end; t += 7 * DAY) {
+      const a = Math.max(t, start), b = Math.min(t + 2 * DAY, end);
+      if (b > a) grid += `<div class="wkend" style="left:calc(var(--label) + ${X(a)}px);width:${(b - a) / DAY * px}px"></div>`;
+    }
   }
   const today = toT(todayStr());
   const todayLine = `<div class="todayline" style="left:calc(var(--label) + ${X(today) + px / 2}px)"><span>Today</span></div>`;
