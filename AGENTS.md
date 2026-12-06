@@ -92,6 +92,15 @@ This is exactly what File → Export JSON writes.
           "start": "2027-03-15", "deps": ["a1"] }
       ]
     }
+  ],
+  "templates": [
+    { "id": "tpl-release", "name": "Standard release", "color": "#7a4f9a",
+      "items": [
+        { "ref": "i0", "type": "activity", "name": "Build", "offset": 0, "days": 20,
+          "owner": "Dev lead", "tags": ["Release"], "notes": "", "deps": [] },
+        { "ref": "i1", "type": "milestone", "name": "Release", "offset": 30, "deps": ["i0"] }
+      ]
+    }
   ]
 }
 ```
@@ -100,6 +109,22 @@ This is exactly what File → Export JSON writes.
 - `deps` lists **item ids only**, never names.
 - `zoom` is optional: `"week"`, `"month"` or `"quarter"`. `collapsed` is optional.
 - Workstreams appear in the order listed. Reorder the array to reorder them.
+- **`templates` is part of the plan. Keep it.** It is a list of reusable workstreams that people add with File → Add from template. When you edit an exported plan, return the `templates` array unchanged unless you were asked to change it. If you leave it out, Import JSON replaces the plan's templates with none, and the person loses them.
+
+### Templates
+
+A template is a workstream with **relative** dates, so it can be added to a plan from any start date.
+
+- `id` (unique among templates, same characters as other ids), `name` (non-empty), `color` (`#rrggbb`) and `items` are required.
+- Each template item needs `ref`, `type`, `name` and `offset`, and activities also need `days`.
+  - `ref` is a local id, unique within the template, from `A-Z a-z 0-9 _ -`, 1 to 40 characters.
+  - `offset` is a whole number of days from the template's first item. The first item has `offset` 0. It cannot be negative.
+  - `days` is an activity's length **minus one**: the item runs from its start to start + `days`. A one-day activity has `days: 0`. Milestones have no `days`.
+  - `deps` lists the `ref`s of other items in the **same template**. A link to anything else is refused.
+  - `owner`, `notes` and `tags` are optional, with the same rules as plan items.
+  - There is no status, `pct` or real date. These are never stored in a template.
+- When someone adds a template, the app turns it into a normal workstream with new ids. It starts the first item on the date they choose.
+- Templates cannot be added with Add from JSON. They live only in a full plan.
 
 ### Editing recipes (format B)
 
@@ -112,6 +137,7 @@ This is exactly what File → Export JSON writes.
 | Delete an item | Remove it, **and remove its id from every other item's `deps`**. |
 | Delete a workstream | Remove it, then remove all its items' ids from every `deps` in the plan. |
 | Shift a block of work | Move every affected `start` and `end` by the same number of days, including dependants if the person wants the plan to stay consistent. The app will not do it for them. |
+| Add or edit a template | Append to or change an entry in `templates`, following the rules above. Check that its `ref`s and `deps` agree. |
 | Mark work complete | Set `"status": "complete"`. You may also set `"pct": 100`. |
 
 ## Before you reply, check
@@ -123,7 +149,8 @@ This is exactly what File → Export JSON writes.
 5. Format A: each name used in `dependsOn` matches exactly one item.
 6. Tags are 1 to 30 characters, with no commas, and at most 20 per item.
 7. For changes, you kept all existing ids and changed only what was asked.
-8. You have told the person which menu item to use and, for Import, that it replaces their plan.
+8. Format B: `templates` is still there and unchanged, unless you were asked to change it. Each template has a unique `id`, non-negative whole-number `offset`s and `days`, unique `ref`s, and `deps` that only name refs in the same template.
+9. You have told the person which menu item to use and, for Import, that it replaces their plan.
 
 ## Common mistakes
 
@@ -132,6 +159,8 @@ This is exactly what File → Export JSON writes.
 - Using names in `deps` in a full plan. They must be ids.
 - Setting `end` as the day **after** the last working day. It is inclusive.
 - Leaving a deleted item's id in other items' `deps`.
+- Dropping the `templates` array when returning an edited plan, which erases the person's templates.
+- Writing dates in a template, or putting an activity's end date in `days`. Templates use `offset` and `days` only.
 - Regenerating ids on an existing plan. This is harmless to the data, but it makes dependencies from other sources and your own later edits harder to match. Keep ids stable.
 - Inventing owners, dates or statuses the person did not give you. Ask, or leave the field out.
 

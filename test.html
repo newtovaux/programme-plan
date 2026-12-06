@@ -224,7 +224,7 @@ f.onload = async () => {
 
     // Templates
     {
-      localStorage.removeItem('programme-plan-templates-v1');
+      w.loadTemplates().forEach(t => w.deleteTemplate(t.id));
       const ws = JSON.parse(localStorage.getItem(KEY)).workstreams[0];
       const tpl = w.makeTemplate(ws), names = tpl.items.map(t => t.name).join();
       ok(names === 'A1,A2,M1' && tpl.items[0].offset === 0 && tpl.items[1].offset === 5 && tpl.items[0].days === 20, 'a template keeps items in date order with offsets and lengths');
@@ -244,9 +244,28 @@ f.onload = async () => {
       ok(w.loadTemplates().length === 1 && w.loadTemplates()[0].id === 'other', 'saving a template with the same name replaces it');
       w.deleteTemplate('other');
       ok(w.loadTemplates().length === 0, 'a template can be deleted');
-      localStorage.setItem('programme-plan-templates-v1', '{"not":"a list"}');
-      ok(w.loadTemplates().length === 0, 'damaged template storage reads as empty');
+      // Templates are part of the plan: saved with it, checked on import, and carried in the export
+      w.saveTemplate(tpl);
+      ok(JSON.parse(localStorage.getItem(KEY)).templates[0].name === 'One', 'a saved template is stored in the plan');
+      let p = fixture(); p.templates = [JSON.parse(JSON.stringify(tpl))];
+      w.checkPlan(p); ok(true, 'checkPlan accepts a plan with a template');
+      const breakIt = (fn, re, msg) => { p = fixture(); p.templates = [JSON.parse(JSON.stringify(tpl))]; fn(p.templates[0]); throws(() => w.checkPlan(p), re, msg); };
+      breakIt(t => t.color = 'red', /colour/, 'checkPlan refuses a template with a bad colour');
+      breakIt(t => t.id = 'a b', /invalid id/, 'checkPlan refuses a template with a bad id');
+      breakIt(t => t.items[0].offset = -1, /offset/, 'checkPlan refuses a negative offset');
+      breakIt(t => t.items[0].days = 1.5, /length/, 'checkPlan refuses a fractional length');
+      breakIt(t => t.items[1].ref = t.items[0].ref, /ref/, 'checkPlan refuses repeated refs');
+      breakIt(t => t.items[1].deps = ['nope'], /not in the template/, 'checkPlan refuses a dependency outside the template');
+      breakIt(t => t.items[0].tags = ['a,b'], /invalid tags/, 'checkPlan refuses bad tags in a template');
+      breakIt(t => t.items[0].name = 5, /no name/, 'checkPlan refuses an unnamed template item');
+      p = fixture(); p.templates = [tpl, tpl]; throws(() => w.checkPlan(p), /two templates/, 'checkPlan refuses repeated template ids');
+      p = fixture(); p.templates = 'x'; throws(() => w.checkPlan(p), /not a list/, 'checkPlan refuses templates that are not a list');
+      // Plans from before templates were part of the plan pick up any in the old shared place, if they are valid
+      localStorage.setItem('programme-plan-templates-v1', JSON.stringify([tpl, { ...tpl, id: 'bad', color: 'red' }, 7]));
+      ok(w.legacyTemplates().length === 1 && w.legacyTemplates()[0].id === tpl.id, 'old shared templates are migrated, dropping damaged ones');
+      ok(w.withTemplates({ workstreams: [] }).templates.length === 1 && w.withTemplates({ workstreams: [], templates: [] }).templates.length === 0, 'a plan without templates takes the old ones; one with a list keeps its own');
       localStorage.removeItem('programme-plan-templates-v1');
+      w.deleteTemplate(tpl.id);
       $('#addTpl').click();
       ok(dlg.open && /No templates/.test($('#form').textContent), 'Add from template explains when there are none');
       dlg.close();

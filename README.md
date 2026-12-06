@@ -94,7 +94,9 @@ Use a template to repeat a piece of work, such as a standard release or onboardi
 - **Use:** **File → Add from template…**. Pick the template, name the new workstream, and choose the date its first item should start. Every other date keeps its distance from the first item.
 - A template keeps the items' names, owners, tags, notes, lengths and the links between them. It leaves out status and % complete, and any link to an item in a different workstream.
 - **Delete** a template in the same dialog. Plans already made from it are not affected.
-- Templates are kept in this browser, separately from any plan, so they are available in every copy of the file you open here. They are not part of Export JSON. To share one, add its workstream to a plan and use Export JSON.
+- Templates are part of the plan. Export JSON includes them, and Import JSON brings back the ones in the file (an older file with none leaves the plan with none). To share a template, export the plan, or copy its `templates` entry into another plan's JSON.
+- **New Programme** keeps your templates, so you can reuse them in the next programme.
+- Plans saved before this change take any templates saved earlier in this browser the first time they open.
 
 ## Where your data is saved
 
@@ -108,7 +110,7 @@ The plan is saved automatically in the browser's local storage. Keep in mind:
   2. Move the file.
   3. Open it and use **File → Import JSON…**.
 
-- **Clearing browsing data deletes the plan.** Export regularly. If the plan has changed since your last export and 14 days have passed, an amber reminder appears above the timeline. Use **Export JSON now**, or **Remind me in a week**. Importing a file counts as an export. The reminder dates, like templates, are kept in the browser and not in the plan.
+- **Clearing browsing data deletes the plan.** Export regularly. If the plan has changed since your last export and 14 days have passed, an amber reminder appears above the timeline. Use **Export JSON now**, or **Remind me in a week**. Importing a file counts as an export. The reminder dates are kept in the browser and not in the plan.
 - If the browser can't save (its storage is full or blocked), a red warning appears above the timeline. Use **Export JSON** straight away to keep your changes.
 - If the plan is open in two tabs, saving in one tab updates the other.
 

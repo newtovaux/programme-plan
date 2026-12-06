@@ -76,8 +76,23 @@ B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" 
   }
   Here every id is required and unique, and "deps" lists item ids only (not names).
 
-Not part of either format: workstream templates (File > Add from template) and the backup
-reminder are kept in the browser's storage under their own keys, and are not in the export.
+TEMPLATES (optional, format B only). "templates" is a list of reusable workstreams, kept in the plan
+and in the export. Users add one with File > Add from template. Keep the list when you edit a plan.
+  "templates": [
+    { "id": "tpl-release", "name": "Standard release", "color": "#7a4f9a",
+      "items": [
+        { "ref": "i0", "type": "activity", "name": "Build", "offset": 0, "days": 20, "owner": "Dev lead",
+          "tags": ["Release"], "notes": "", "deps": [] },
+        { "ref": "i1", "type": "milestone", "name": "Release", "offset": 30, "deps": ["i0"] }
+      ] }
+  ]
+  Each template needs a unique "id", a "name", a "color" (#rrggbb) and "items". Items have no dates:
+  "offset" is whole days from the template's first item (the first has offset 0), and an activity's
+  "days" is its length in days minus one (so a one-day activity has days 0; end = start + days).
+  "ref" is a local id (same characters as ids, unique within the template); "deps" lists refs of other
+  items in the same template. Status and % complete are never stored. Optional: owner, notes, tags.
+
+The backup reminder dates are kept in the browser's storage, not in the plan or the export.
 -->
 <html lang="en">
 <head>
@@ -283,7 +298,7 @@ const OLD_KEY = 'programme-plan-v1';
 const KEY = OLD_KEY + ':' + location.pathname;
 const DAY = 864e5;
 const BACKUP_KEY = 'programme-plan-backup-v1:' + location.pathname;   // not prefixed with OLD_KEY, so plan recovery ignores it
-const TEMPLATE_KEY = 'programme-plan-templates-v1';                   // shared by every copy of this file in the browser
+const LEGACY_TEMPLATE_KEY = 'programme-plan-templates-v1';            // templates used to live here, shared by every copy of the file
 const BACKUP_DAYS = 14, SNOOZE_DAYS = 7;
 const ZOOMS = { week: 20, month: 5, quarter: 1.6 };
 const COLORS = ['#2f5d8a', '#3f7d5a', '#a35d2a', '#7a4f9a', '#9a3f4f', '#4f7f8f', '#8a7a2f'];
@@ -346,13 +361,26 @@ function load() {
       localStorage.removeItem(OLD_KEY);
     }
     const s = JSON.parse(raw);
-    if (s && Array.isArray(s.workstreams)) return s;
+    if (s && Array.isArray(s.workstreams)) return withTemplates(s);
   } catch {}
   return null;
+}
+// Plans saved before templates were part of the plan have none; take any saved in the old shared place.
+function withTemplates(s) {
+  if (!Array.isArray(s.templates)) s.templates = legacyTemplates();
+  return s;
+}
+// Only templates that pass the same checks as an imported plan, so a damaged one can't block adding anything.
+function legacyTemplates() {
+  try {
+    const l = JSON.parse(localStorage.getItem(LEGACY_TEMPLATE_KEY));
+    return (Array.isArray(l) ? l : []).filter(t => { try { checkPlan({ workstreams: [], templates: [t] }); return true; } catch { return false; } });
+  } catch { return []; }
 }
 
 // Imported files are untrusted: every value that reaches the page markup or date maths must have the expected shape.
 const TAG = /^[^,\u0000-\u001f]{1,30}$/;
+const badTags = t => !(Array.isArray(t) && t.length <= 20 && t.every(x => typeof x === 'string' && x === x.trim() && TAG.test(x)));
 const ID = /^[\w-]{1,40}$/, DATE = /^\d{4}-\d{2}-\d{2}$/, COLOR = /^#[0-9a-f]{6}$/i;
 const is = (re, v) => typeof v === 'string' && re.test(v);
 const optStr = v => v == null || typeof v === 'string';
@@ -378,10 +406,38 @@ function checkPlan(s) {
       if (i.status != null && !STATUS[i.status]) bad(`${it} has an unknown status`);
       if (i.pct != null && !(typeof i.pct === 'number' && i.pct >= 0 && i.pct <= 100)) bad(`${it} has an invalid % complete`);
       if (!optStr(i.owner) || !optStr(i.notes)) bad(`${it} has an owner or notes that are not text`);
-      if (i.tags != null && !(Array.isArray(i.tags) && i.tags.length <= 20 && i.tags.every(t => typeof t === 'string' && t === t.trim() && TAG.test(t)))) bad(`${it} has invalid tags (up to 20 labels of 1 to 30 characters, no commas)`);
+      if (i.tags != null && badTags(i.tags)) bad(`${it} has invalid tags (up to 20 labels of 1 to 30 characters, no commas)`);
       if (i.deps != null && !(Array.isArray(i.deps) && i.deps.every(d => is(ID, d)))) bad(`${it} has invalid dependencies`);
     });
   });
+  if (s.templates != null) {
+    if (!Array.isArray(s.templates)) bad('the templates are not a list');
+    s.templates.forEach((t, n) => {
+      const tn = typeof t?.name === 'string' ? `template "${t.name}"` : `template ${n + 1}`;
+      if (!t || typeof t !== 'object') bad(`${tn} is not valid`);
+      if (!is(ID, t.id)) bad(`${tn} has an invalid id`);
+      if (typeof t.name !== 'string' || !t.name.trim()) bad(`${tn} has no name`);
+      if (!is(COLOR, t.color)) bad(`${tn} has an invalid colour (expected #rrggbb)`);
+      if (!Array.isArray(t.items)) bad(`${tn} has no list of items`);
+      const refs = new Set();
+      t.items.forEach((x, k) => {
+        const it = typeof x?.name === 'string' ? `"${x.name}" in ${tn}` : `item ${k + 1} in ${tn}`;
+        if (!x || typeof x !== 'object') bad(`${it} is not valid`);
+        if (!is(ID, x.ref) || refs.has(x.ref)) bad(`${it} has a missing or repeated ref`);
+        refs.add(x.ref);
+        if (typeof x.name !== 'string') bad(`${it} has no name`);
+        if (x.type !== 'activity' && x.type !== 'milestone') bad(`${it} is neither an activity nor a milestone`);
+        if (!Number.isInteger(x.offset) || x.offset < 0 || x.offset > 36500) bad(`${it} has an invalid offset`);
+        if (x.type === 'activity' && (!Number.isInteger(x.days) || x.days < 0 || x.days > 36500)) bad(`${it} has an invalid length (days)`);
+        if (!optStr(x.owner) || !optStr(x.notes)) bad(`${it} has an owner or notes that are not text`);
+        if (x.tags != null && badTags(x.tags)) bad(`${it} has invalid tags`);
+        if (x.deps != null && !(Array.isArray(x.deps) && x.deps.every(d => typeof d === 'string'))) bad(`${it} has invalid dependencies`);
+      });
+      t.items.forEach(x => (x.deps || []).forEach(d => refs.has(d) || bad(`"${x.name}" in ${tn} depends on "${d}", which is not in the template`)));
+    });
+    const dt = s.templates.find((x, n) => s.templates.findIndex(y => y.id === x.id) !== n);
+    if (dt) bad(`two templates use the id "${dt.id}"`);
+  }
   // Ids must be unique, or edits and deletes can hit the wrong workstream or item.
   const items = s.workstreams.flatMap(w => w.items);
   const dup = list => list.find((x, n) => list.findIndex(y => y.id === x.id) !== n);
@@ -445,7 +501,7 @@ function recover() {
 }
 
 let state = load();
-if (!state) { state = recover() || sample(); save(); } // saving stops the recovery question repeating on every open
+if (!state) { state = withTemplates(recover() || sample()); save(); } // saving stops the recovery question repeating on every open
 const findWs = id => state.workstreams.find(w => w.id === id);
 const findItem = id => { for (const w of state.workstreams) { const i = w.items.find(x => x.id === id); if (i) return [w, i]; } return []; };
 const itemEnd = i => i.type === 'milestone' ? i.start : i.end;
@@ -755,8 +811,8 @@ function openWs(ws) {
     ${isNew ? '' : '<button type="button" data-tpl>Save as template</button><p class="tpl-note">Keeps its items, with dates relative to the first one, so you can add it to any plan from File → Add from template.</p>'}${actions(!isNew)}`;
   const tplBtn = form.querySelector('[data-tpl]');
   if (tplBtn) tplBtn.onclick = () => {
-    try { saveTemplate(makeTemplate(findWs(ws.id) || ws)); showErr(`Saved as the template "${ws.name}".`, true); }
-    catch { showErr('Could not save the template: this browser\'s storage is full or blocked.'); }
+    saveTemplate(makeTemplate(findWs(ws.id) || ws));
+    showErr(`Saved as the template "${ws.name}".`, true);
   };
   form.onsubmit = e => {
     e.preventDefault();
@@ -1016,7 +1072,7 @@ $('#exportCsv').onclick = () => {
 };
 $('#newProg').onclick = () => {
   if (!confirm('Start a new, empty programme?\n\nThis replaces the current plan in this browser and cannot be undone. Cancel and use File → Export JSON first if you want to keep it.')) return;
-  state = { name: 'New Programme', zoom: state.zoom, workstreams: [] };
+  state = { name: 'New Programme', zoom: state.zoom, workstreams: [], templates: state.templates };   // templates are for reuse, so they stay
   save(); refresh();
   $('#progName').select();
 };
@@ -1030,7 +1086,7 @@ $('#file').onchange = async e => {
     const s = JSON.parse(await f.text());
     checkPlan(s);
     if (!confirm(`Replace the current plan with "${s.name || f.name}"?`)) return;
-    state = s; save(); noteExport();   // the file it came from is a copy
+    state = withTemplates(s); save(); noteExport();   // the file it came from is a copy
     view === 'report' ? renderReport() : scrollToToday();
   } catch (err) { alert('Could not import that file: ' + err.message); }
 };
@@ -1115,7 +1171,7 @@ $('#addJson').onclick = openSnippet;
 
 /* ---------- workstream templates ---------- */
 // A template keeps a workstream's items with dates relative to its earliest start, so it can be added later from any date.
-// Status, % complete and links to items outside the workstream are not kept. Stored once per browser, not per file.
+// Status, % complete and links to items outside the workstream are not kept. Templates are part of the plan (state.templates).
 function makeTemplate(ws) {
   const its = sorted(ws.items), base = its.length ? toT(its[0].start) : 0, ref = new Map(its.map((i, n) => [i.id, 'i' + n]));
   return { id: uid(), name: ws.name, color: ws.color, items: its.map((i, n) => {
@@ -1148,19 +1204,18 @@ function addTemplate(tpl, start, name) {
   checkPlan(next);
   return next;
 }
-function loadTemplates() {
-  try { const l = JSON.parse(localStorage.getItem(TEMPLATE_KEY)); return Array.isArray(l) ? l.filter(t => t && typeof t.name === 'string' && Array.isArray(t.items)) : []; } catch { return []; }
-}
+function loadTemplates() { return state.templates || []; }
 function saveTemplate(tpl) {
-  const key = n => n.trim().toLowerCase(), l = loadTemplates().filter(t => key(t.name) !== key(tpl.name));
-  localStorage.setItem(TEMPLATE_KEY, JSON.stringify([...l, tpl]));
+  const key = n => n.trim().toLowerCase();
+  state.templates = [...loadTemplates().filter(t => key(t.name) !== key(tpl.name)), tpl];
+  save();
 }
-function deleteTemplate(id) { localStorage.setItem(TEMPLATE_KEY, JSON.stringify(loadTemplates().filter(t => t.id !== id))); }
+function deleteTemplate(id) { state.templates = loadTemplates().filter(t => t.id !== id); save(); }
 
 function openTemplates() {
   const list = loadTemplates();
   if (!list.length) {
-    form.innerHTML = `<h2>Add from template</h2><p class="tpl-note">No templates yet. Open a workstream (click its name) and choose <b>Save as template</b>. Templates are kept in this browser and are available in every plan you open in it.</p>
+    form.innerHTML = `<h2>Add from template</h2><p class="tpl-note">No templates yet. Open a workstream (click its name) and choose <b>Save as template</b>. Templates are saved in the plan, so they are in Export JSON too.</p>
       <div class="actions"><span class="sp"></span><button type="button" data-cancel class="primary">Close</button></div>`;
     form.onsubmit = e => { e.preventDefault(); dlg.close(); };
     dlg.showModal();
