@@ -142,6 +142,8 @@ The plan is saved automatically in the browser's local storage. Keep in mind:
 - Dates are `YYYY-MM-DD`. An activity's `end` is its last day. A milestone has `start` only.
 - The whole snippet is checked first. If anything is wrong, nothing is added and the message says which item is the problem.
 
+**For AI agents**, `AGENT.md` explains which format to use, how to amend an existing plan, and a checklist to run before replying. Point the agent at it.
+
 **The full specification** of both formats, the snippet and the full export, is in a comment at the very top of `programme-plan.html`. It lists every field, the allowed values and the rules. To have another AI agent generate work for the plan:
 
 > Read the JSON format comment at the top of `programme-plan.html`, then produce a **format A snippet** for the following activities: …
