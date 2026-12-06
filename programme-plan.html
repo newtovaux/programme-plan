@@ -15,6 +15,8 @@ Common rules
   * "status" (optional, default "notstarted"): "notstarted" | "ontrack" | "atrisk" | "offtrack" | "complete".
   * "pct" (optional, activities only): number 0 to 100, percent complete.
   * "owner", "notes" (optional): plain text.
+  * "tags" (optional): list of up to 20 short labels, each 1 to 30 characters, no commas,
+    e.g. ["Phase 2", "Regulatory"]. Tags are matched ignoring capitals. Used for filtering.
   * "color" (optional): "#rrggbb", six hex digits.
   * Ids: 1 to 40 characters from A-Z a-z 0-9 _ and the hyphen.
   * Dependencies are finish-to-start: the item cannot start until each listed predecessor finishes.
@@ -38,6 +40,7 @@ A) SNIPPET for "Add from JSON…" (merge)
             "status": "notstarted",         optional.
             "pct": 0,                       optional.
             "owner": "Delivery Lead",       optional.
+            "tags": ["Phase 2"],            optional.
             "notes": "",                    optional.
             "dependsOn": ["Build phase 1"]  optional. Each entry is EITHER a local "id" from this
                                             snippet, OR the id of an item already in the plan, OR the
@@ -65,13 +68,16 @@ B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" 
         "collapsed": false,                 optional.
         "items": [
           { "id": "a1", "type": "activity", "name": "Build phase 1", "start": "2027-01-10", "end": "2027-03-05",
-            "status": "ontrack", "pct": 40, "owner": "Supplier", "notes": "", "deps": [] },
+            "status": "ontrack", "pct": 40, "owner": "Supplier", "tags": ["Phase 1"], "notes": "", "deps": [] },
           { "id": "m1", "type": "milestone", "name": "Go-live", "start": "2027-03-15", "deps": ["a1"] }
         ]
       }
     ]
   }
   Here every id is required and unique, and "deps" lists item ids only (not names).
+
+Not part of either format: workstream templates (File > Add from template) and the backup
+reminder are kept in the browser's storage under their own keys, and are not in the export.
 -->
 <html lang="en">
 <head>
@@ -188,6 +194,9 @@ body.reporting .planonly{display:none}
 #report tbody tr{cursor:pointer}
 #report tbody tr:hover{background:#faf9f7}
 .none{color:var(--muted);font-size:13px;margin:0}
+#backupNote{margin:0 0 10px;padding:8px 12px;border:1px solid #d97706;border-radius:6px;background:#fff7e6;color:#7a4a00}
+#backupNote button{margin-left:6px;padding:2px 8px;font-size:12px}
+.tpl-note{font-size:12px;color:var(--muted);margin:0 0 10px}
 #saveErr{margin:0 0 10px;padding:8px 12px;border:1px solid #b42318;border-radius:6px;background:#fdecea;color:#b42318}
 @media print{
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -225,6 +234,7 @@ body.reporting .planonly{display:none}
       <button id="exportCsv">Export CSV<span class="hint">For Excel</span></button>
       <hr>
       <button id="addJson">Add from JSON…<span class="hint">Paste workstreams or activities to add</span></button>
+      <button id="addTpl">Add from template…<span class="hint">A workstream saved from another plan or this one</span></button>
       <button id="import">Import JSON…<span class="hint">Replaces the current plan</span></button>
     </div>
     <button popovertarget="printMenu" aria-haspopup="true">Print ▾</button>
@@ -238,9 +248,12 @@ body.reporting .planonly{display:none}
 </header>
 <main>
   <p id="saveErr" class="noprint" role="alert" hidden>Your changes could not be saved in this browser: its storage is full or blocked. Use <b>File → Export JSON</b> now to keep them.</p>
+  <p id="backupNote" class="noprint" role="status" hidden><span id="backupMsg"></span>
+    <button id="backupNow">Export JSON now</button><button id="backupLater">Remind me in a week</button></p>
   <div class="filters planonly noprint" id="filters">
     <select id="fOwner" aria-label="Filter by owner"></select>
     <select id="fStatus" aria-label="Filter by status"></select>
+    <select id="fTag" aria-label="Filter by tag"></select>
     <label>From <input type="date" id="fFrom"></label>
     <label>To <input type="date" id="fTo"></label>
     <button id="fNext3">Next 3 months</button>
@@ -269,6 +282,9 @@ body.reporting .planonly{display:none}
 const OLD_KEY = 'programme-plan-v1';
 const KEY = OLD_KEY + ':' + location.pathname;
 const DAY = 864e5;
+const BACKUP_KEY = 'programme-plan-backup-v1:' + location.pathname;   // not prefixed with OLD_KEY, so plan recovery ignores it
+const TEMPLATE_KEY = 'programme-plan-templates-v1';                   // shared by every copy of this file in the browser
+const BACKUP_DAYS = 14, SNOOZE_DAYS = 7;
 const ZOOMS = { week: 20, month: 5, quarter: 1.6 };
 const COLORS = ['#2f5d8a', '#3f7d5a', '#a35d2a', '#7a4f9a', '#9a3f4f', '#4f7f8f', '#8a7a2f'];
 const STATUS = {
@@ -336,6 +352,7 @@ function load() {
 }
 
 // Imported files are untrusted: every value that reaches the page markup or date maths must have the expected shape.
+const TAG = /^[^,\u0000-\u001f]{1,30}$/;
 const ID = /^[\w-]{1,40}$/, DATE = /^\d{4}-\d{2}-\d{2}$/, COLOR = /^#[0-9a-f]{6}$/i;
 const is = (re, v) => typeof v === 'string' && re.test(v);
 const optStr = v => v == null || typeof v === 'string';
@@ -361,6 +378,7 @@ function checkPlan(s) {
       if (i.status != null && !STATUS[i.status]) bad(`${it} has an unknown status`);
       if (i.pct != null && !(typeof i.pct === 'number' && i.pct >= 0 && i.pct <= 100)) bad(`${it} has an invalid % complete`);
       if (!optStr(i.owner) || !optStr(i.notes)) bad(`${it} has an owner or notes that are not text`);
+      if (i.tags != null && !(Array.isArray(i.tags) && i.tags.length <= 20 && i.tags.every(t => typeof t === 'string' && t === t.trim() && TAG.test(t)))) bad(`${it} has invalid tags (up to 20 labels of 1 to 30 characters, no commas)`);
       if (i.deps != null && !(Array.isArray(i.deps) && i.deps.every(d => is(ID, d)))) bad(`${it} has invalid dependencies`);
     });
   });
@@ -385,7 +403,34 @@ function checkPlan(s) {
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); $('#saveErr').hidden = true; }
   catch { $('#saveErr').hidden = false; }
+  const b = backupInfo(), now = Date.now();
+  backupWrite({ first: b.first || now, changed: now });
+  checkBackup();
 }
+
+/* ---------- backup reminder ---------- */
+// Remind to export when the plan has changed since the last export (or was never exported) and that has gone on for BACKUP_DAYS.
+// Times live under their own key, not in the plan, so exports and imports don't carry them.
+function backupInfo() { try { const b = JSON.parse(localStorage.getItem(BACKUP_KEY)); if (b && typeof b === 'object') return b; } catch {} return {}; }
+function backupWrite(patch) { try { localStorage.setItem(BACKUP_KEY, JSON.stringify({ ...backupInfo(), ...patch })); } catch {} }
+function backupDue(now = Date.now()) {
+  const b = backupInfo(), exported = +b.exported || 0, changed = +b.changed || 0, first = +b.first || 0;
+  if (!first || changed <= exported || now < (+b.snooze || 0)) return false;
+  if (!state.workstreams.some(w => w.items.length)) return false;
+  return now - (exported || first) >= BACKUP_DAYS * DAY;
+}
+function checkBackup() {
+  const due = backupDue();
+  $('#backupNote').hidden = !due;
+  if (!due) return;
+  const b = backupInfo(), days = Math.floor((Date.now() - (+b.exported || +b.first)) / DAY);
+  $('#backupMsg').textContent = b.exported ? `Your last backup was ${days} days ago and the plan has changed since.`
+    : `This plan has changed over ${days} days and has never been exported.`;
+  $('#backupMsg').textContent += ' Clearing browser data deletes the plan.';
+}
+function noteExport() { backupWrite({ exported: Date.now() }); checkBackup(); }
+$('#backupNow').onclick = () => $('#export').click();
+$('#backupLater').onclick = () => { backupWrite({ snooze: Date.now() + SNOOZE_DAYS * DAY }); checkBackup(); };
 
 // Plans saved by copies of this file at other paths: the usual cause is that this file was moved or renamed.
 function orphans() { return Object.keys(localStorage).filter(k => k.startsWith(OLD_KEY + ':') && k !== KEY); }
@@ -423,13 +468,23 @@ function dependsOn(fromId, targetId, seen = new Set()) {
   return !!x && (x.deps || []).some(d => dependsOn(d, targetId, seen));
 }
 
+/* ---------- tags ---------- */
+const tagsOf = i => Array.isArray(i.tags) ? i.tags : [];
+// "a, B ,a" -> ["a", "B"]: trimmed, blanks dropped, repeats ignoring capitals dropped.
+function parseTags(text) {
+  const seen = new Set();
+  return String(text ?? '').split(',').map(t => t.trim()).filter(t => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+}
+const allTags = () => { const seen = new Map(); allItems().forEach(i => tagsOf(i).forEach(t => seen.has(t.toLowerCase()) || seen.set(t.toLowerCase(), t))); return [...seen.values()].sort((a, b) => a.localeCompare(b)); };
+
 /* ---------- filters (kept in memory only, not saved) ---------- */
-const NO_FILTER = { owner: '', status: '', from: '', to: '' };
+const NO_FILTER = { owner: '', status: '', tag: '', from: '', to: '' };
 const filt = { ...NO_FILTER };
 const filterOn = () => Object.values(filt).some(Boolean);
 function matches(i) {
   if (filt.owner === '__none__' ? (i.owner || '').trim() : filt.owner && i.owner !== filt.owner) return false;
   if (filt.status === 'open' ? i.status === 'complete' : filt.status && (STATUS[i.status] ? i.status : 'notstarted') !== filt.status) return false;
+  if (filt.tag === '__none__' ? tagsOf(i).length : filt.tag && !tagsOf(i).some(t => t.toLowerCase() === filt.tag.toLowerCase())) return false;
   if (filt.from && itemEnd(i) < filt.from) return false;
   if (filt.to && i.start > filt.to) return false;
   return true;
@@ -457,6 +512,9 @@ function render() {
   $('#fOwner').innerHTML = `<option value="">All owners</option>${owners.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__none__">No owner</option>`;
   $('#fOwner').value = filt.owner;
   if ($('#fOwner').value !== filt.owner) filt.owner = '';   // that owner no longer exists
+  $('#fTag').innerHTML = `<option value="">All tags</option>${allTags().map(t => `<option>${esc(t)}</option>`).join('')}<option value="__none__">No tags</option>`;
+  $('#fTag').value = filt.tag;
+  if ($('#fTag').value !== filt.tag) filt.tag = '';   // that tag no longer exists
   $('#fStatus').value = filt.status; $('#fFrom').value = filt.from; $('#fTo').value = filt.to;
 
   const visible = state.workstreams.map(w => [w, sorted(w.items.filter(matches))]).filter(([, its]) => its.length || !filterOn());
@@ -465,6 +523,7 @@ function render() {
   $('#filterNote').textContent = filterOn() ? 'Filtered: ' + [
     filt.owner && 'owner ' + (filt.owner === '__none__' ? '(none)' : filt.owner),
     filt.status && (filt.status === 'open' ? 'not complete' : STATUS[filt.status].label),
+    filt.tag && 'tag ' + (filt.tag === '__none__' ? '(none)' : filt.tag),
     filt.from && 'from ' + nice(filt.from), filt.to && 'to ' + nice(filt.to),
   ].filter(Boolean).join(' · ') : '';
 
@@ -522,8 +581,8 @@ function render() {
       const late = preds.filter(p => violates(p.id, i));
       const warn = late.length ? ` <span class="warn" title="${esc('Starts before ' + late.map(p => p.name).join(', ') + ' finishes')}">⚠</span>` : '';
       const S = st(i), pct = pctOf(i);
-      const meta = [dates, i.type === 'activity' ? pct + '%' : '', i.owner].filter(Boolean).join(' · ');
-      const tip = esc(`${i.name}\n${S.label}${i.type === 'activity' ? ' · ' + pct + '% complete' : ''}${i.owner ? '\nOwner: ' + i.owner : ''}\n${dates}${preds.length ? '\nAfter: ' + preds.map(p => p.name).join(', ') : ''}${i.notes ? '\n\n' + i.notes : ''}`);
+      const meta = [dates, i.type === 'activity' ? pct + '%' : '', i.owner, tagsOf(i).map(t => '#' + t).join(' ')].filter(Boolean).join(' · ');
+      const tip = esc(`${i.name}\n${S.label}${i.type === 'activity' ? ' · ' + pct + '% complete' : ''}${i.owner ? '\nOwner: ' + i.owner : ''}${tagsOf(i).length ? '\nTags: ' + tagsOf(i).join(', ') : ''}\n${dates}${preds.length ? '\nAfter: ' + preds.map(p => p.name).join(', ') : ''}${i.notes ? '\n\n' + i.notes : ''}`);
       const mark = i.type === 'milestone'
         ? `<div class="ms" data-mark="${i.id}" style="left:${X(s) + px / 2}px;background:${S.color}" title="${tip}"></div><div class="msname" style="left:${X(s) + px / 2 + 14}px">${esc(i.name)}</div>`
         : (c => `<div class="bar" data-mark="${i.id}" style="left:${X(s)}px;width:${days * px}px;background:${S.color}55;border:2px solid hsl(${c})" title="${tip}"><div class="done" style="width:${pct}%;background:${S.color}"></div><span class="grip" data-grip="start"></span><span class="grip" data-grip="end"></span></div>`)(tone(base, acts.indexOf(i), acts.length));
@@ -602,7 +661,7 @@ function revealItem(id) {
 /* ---------- dialogs ---------- */
 const dlg = $('#dlg'), form = $('#form');
 
-function showErr(msg) { form.querySelector('.err').textContent = msg; }
+function showErr(msg, good) { const e = form.querySelector('.err'); e.textContent = msg; e.style.color = good ? '#2e7d32' : ''; }
 function actions(canDelete) {
   return `<p class="err"></p><div class="actions">${canDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}
     <span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Save</button></div>`;
@@ -627,6 +686,7 @@ function openItem(wsId, item, type) {
       <label id="pctField">% complete<input type="number" name="pct" min="0" max="100" step="5" value="${item.pct || 0}"></label>
     </div>
     <label>Owner<input name="owner" value="${esc(item.owner)}"></label>
+    <label>Tags (separate with commas)<input name="tags" list="tagList" maxlength="700" value="${esc(tagsOf(item).join(', '))}"><datalist id="tagList">${allTags().map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
     <label>Depends on (must finish first)</label>
     <div class="deplist">${depOptions(item)}</div><br>
     <label>Notes<textarea name="notes">${esc(item.notes)}</textarea></label>${actions(!isNew)}`;
@@ -651,9 +711,12 @@ function openItem(wsId, item, type) {
     const deps = fd.getAll('deps');
     if (!v.name.trim()) return showErr('Give it a name.');
     if (v.type === 'activity' && (!v.end || v.end < v.start)) return showErr('End date must be on or after the start date.');
+    const tags = parseTags(v.tags);
+    if (tags.length > 20 || tags.some(t => !TAG.test(t))) return showErr('Use up to 20 tags of 1 to 30 characters each.');
     const loop = deps.map(d => findItem(d)[1]).find(p => dependsOn(p.id, item.id));
     if (loop) return showErr(`"${loop.name}" already depends on this, so that would make a loop.`);
     const upd = { id: item.id, type: v.type, name: v.name.trim(), start: v.start, notes: v.notes, deps, status: v.status, owner: v.owner.trim() };
+    if (tags.length) upd.tags = tags;
     if (v.type === 'activity') { upd.end = v.end; upd.pct = Math.min(100, Math.max(0, Math.round(+v.pct || 0))); }
     const [oldWs] = findItem(item.id);
     if (oldWs) oldWs.items = oldWs.items.filter(x => x.id !== item.id);
@@ -688,7 +751,13 @@ function openWs(ws) {
   ws = ws || { id: uid(), name: '', color: COLORS[state.workstreams.length % COLORS.length], items: [] };
   form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} workstream</h2>
     <label>Name<input name="name" required value="${esc(ws.name)}"></label>
-    <label>Colour<input type="color" name="color" value="${ws.color}"></label>${actions(!isNew)}`;
+    <label>Colour<input type="color" name="color" value="${ws.color}"></label>
+    ${isNew ? '' : '<button type="button" data-tpl>Save as template</button><p class="tpl-note">Keeps its items, with dates relative to the first one, so you can add it to any plan from File → Add from template.</p>'}${actions(!isNew)}`;
+  const tplBtn = form.querySelector('[data-tpl]');
+  if (tplBtn) tplBtn.onclick = () => {
+    try { saveTemplate(makeTemplate(findWs(ws.id) || ws)); showErr(`Saved as the template "${ws.name}".`, true); }
+    catch { showErr('Could not save the template: this browser\'s storage is full or blocked.'); }
+  };
   form.onsubmit = e => {
     e.preventDefault();
     const name = form.name.value.trim();
@@ -788,7 +857,7 @@ $('#scroll').addEventListener('click', e => { if (justDragged) { justDragged = f
 $('#fStatus').innerHTML = '<option value="">All statuses</option><option value="open">Not complete</option>' +
   Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');
 $('#filters').addEventListener('change', () => {
-  Object.assign(filt, { owner: $('#fOwner').value, status: $('#fStatus').value, from: $('#fFrom').value, to: $('#fTo').value });
+  Object.assign(filt, { owner: $('#fOwner').value, status: $('#fStatus').value, tag: $('#fTag').value, from: $('#fFrom').value, to: $('#fTo').value });
   refit();
 });
 $('#fNext3').onclick = () => { filt.from = todayStr(); filt.to = addDays(filt.from, 91); refit(); };
@@ -869,10 +938,10 @@ $('#rBody').addEventListener('click', e => {
 });
 $('#rCsv').onclick = () => {
   const d = reportData();
-  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Why', 'Notes']];
+  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Tags', 'Why', 'Notes']];
   d.sections.forEach(s => s.rows.forEach(({ w, i, why }) => {
     const act = i.type === 'activity';
-    rows.push([d.asAt, s.title, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '', st(i).label, act ? pctOf(i) : '', i.owner, why || '', i.notes]);
+    rows.push([d.asAt, s.title, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '', st(i).label, act ? pctOf(i) : '', i.owner, tagsOf(i).join('; '), why || '', i.notes]);
   }));
   download(`-report-${d.asAt}.csv`, csvBlob(rows));
 };
@@ -928,20 +997,20 @@ function download(ext, blob) {
   a.click();
   URL.revokeObjectURL(a.href);
 }
-$('#export').onclick = () => download('.json', new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+$('#export').onclick = () => { download('.json', new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })); noteExport(); };
 
 // Quote every cell; prefix a leading = + - @ so Excel doesn't run it as a formula.
 const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
 // BOM so Excel reads it as UTF-8
 const csvBlob = rows => new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' });
 $('#exportCsv').onclick = () => {
-  const rows = [['Programme', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Days', 'Status', '% complete', 'Owner', 'Depends on', 'Starts before predecessor ends', 'Notes']];
+  const rows = [['Programme', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Days', 'Status', '% complete', 'Owner', 'Tags', 'Depends on', 'Starts before predecessor ends', 'Notes']];
   state.workstreams.forEach(w => sorted(w.items).forEach(i => {
     const preds = (i.deps || []).map(d => findItem(d)[1]).filter(Boolean);
     const act = i.type === 'activity';
     rows.push([state.name, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '',
       act ? (toT(i.end) - toT(i.start)) / DAY + 1 : '', st(i).label, act ? pctOf(i) : '', i.owner,
-      preds.map(p => p.name).join('; '), preds.some(p => violates(p.id, i)) ? 'Yes' : '', i.notes]);
+      tagsOf(i).join('; '), preds.map(p => p.name).join('; '), preds.some(p => violates(p.id, i)) ? 'Yes' : '', i.notes]);
   }));
   download('.csv', csvBlob(rows));
 };
@@ -961,7 +1030,8 @@ $('#file').onchange = async e => {
     const s = JSON.parse(await f.text());
     checkPlan(s);
     if (!confirm(`Replace the current plan with "${s.name || f.name}"?`)) return;
-    state = s; save(); view === 'report' ? renderReport() : scrollToToday();
+    state = s; save(); noteExport();   // the file it came from is a copy
+    view === 'report' ? renderReport() : scrollToToday();
   } catch (err) { alert('Could not import that file: ' + err.message); }
 };
 
@@ -987,7 +1057,7 @@ function mergeSnippet(snip) {
       if (!si || typeof si !== 'object' || typeof si.name !== 'string' || !si.name.trim()) bad(`Item ${k + 1} in workstream "${sw.name}" needs a "name".`);
       const item = { id: uid(), type: si.type, name: si.name.trim(), start: si.start, notes: si.notes ?? '', deps: [] };
       if (si.type === 'activity') item.end = si.end;
-      for (const f of ['status', 'pct', 'owner']) if (si[f] != null) item[f] = si[f];
+      for (const f of ['status', 'pct', 'owner', 'tags']) if (si[f] != null) item[f] = si[f];
       if (si.id != null) {
         if (localIds.has(String(si.id))) bad(`Two items in the snippet use the id "${si.id}".`);
         localIds.set(String(si.id), item.id);
@@ -1043,18 +1113,95 @@ function openSnippet() {
 }
 $('#addJson').onclick = openSnippet;
 
+/* ---------- workstream templates ---------- */
+// A template keeps a workstream's items with dates relative to its earliest start, so it can be added later from any date.
+// Status, % complete and links to items outside the workstream are not kept. Stored once per browser, not per file.
+function makeTemplate(ws) {
+  const its = sorted(ws.items), base = its.length ? toT(its[0].start) : 0, ref = new Map(its.map((i, n) => [i.id, 'i' + n]));
+  return { id: uid(), name: ws.name, color: ws.color, items: its.map((i, n) => {
+    const t = { ref: 'i' + n, type: i.type, name: i.name, offset: (toT(i.start) - base) / DAY, notes: i.notes || '', deps: (i.deps || []).map(d => ref.get(d)).filter(Boolean) };
+    if (i.type === 'activity') t.days = (toT(i.end) - toT(i.start)) / DAY;
+    if (i.owner) t.owner = i.owner;
+    if (tagsOf(i).length) t.tags = [...i.tags];
+    return t;
+  }) };
+}
+// A new workstream from a template, its first item starting on `start`. Throws if the template is damaged.
+function instantiateTemplate(tpl, start, name) {
+  if (!tpl || !Array.isArray(tpl.items)) throw new Error('the template is damaged');
+  if (!is(DATE, start)) throw new Error('choose a start date');
+  const ids = new Map(tpl.items.map(t => [t.ref, uid()]));
+  return { id: uid(), name: (name ?? tpl.name).trim(), color: tpl.color, items: tpl.items.map(t => {
+    if (!Number.isInteger(t.offset) || (t.type === 'activity' && !Number.isInteger(t.days))) throw new Error(`"${t.name}" in the template has invalid dates`);
+    const s = addDays(start, t.offset), item = { id: ids.get(t.ref), type: t.type, name: t.name, start: s, notes: t.notes ?? '', deps: (t.deps || []).map(d => ids.get(d)).filter(Boolean) };
+    if (t.type === 'activity') item.end = addDays(s, t.days);
+    if (t.owner != null) item.owner = t.owner;
+    if (t.tags != null) item.tags = t.tags;
+    return item;
+  }) };
+}
+// The plan with the template added; throws if the result isn't valid.
+function addTemplate(tpl, start, name) {
+  const next = JSON.parse(JSON.stringify(state));
+  if (!(name ?? tpl.name).trim()) throw new Error('give the workstream a name');
+  next.workstreams.push(instantiateTemplate(tpl, start, name));
+  checkPlan(next);
+  return next;
+}
+function loadTemplates() {
+  try { const l = JSON.parse(localStorage.getItem(TEMPLATE_KEY)); return Array.isArray(l) ? l.filter(t => t && typeof t.name === 'string' && Array.isArray(t.items)) : []; } catch { return []; }
+}
+function saveTemplate(tpl) {
+  const key = n => n.trim().toLowerCase(), l = loadTemplates().filter(t => key(t.name) !== key(tpl.name));
+  localStorage.setItem(TEMPLATE_KEY, JSON.stringify([...l, tpl]));
+}
+function deleteTemplate(id) { localStorage.setItem(TEMPLATE_KEY, JSON.stringify(loadTemplates().filter(t => t.id !== id))); }
+
+function openTemplates() {
+  const list = loadTemplates();
+  if (!list.length) {
+    form.innerHTML = `<h2>Add from template</h2><p class="tpl-note">No templates yet. Open a workstream (click its name) and choose <b>Save as template</b>. Templates are kept in this browser and are available in every plan you open in it.</p>
+      <div class="actions"><span class="sp"></span><button type="button" data-cancel class="primary">Close</button></div>`;
+    form.onsubmit = e => { e.preventDefault(); dlg.close(); };
+    dlg.showModal();
+    return;
+  }
+  form.innerHTML = `<h2>Add from template</h2>
+    <label>Template<select name="tpl">${list.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${t.items.length} item${t.items.length === 1 ? '' : 's'})</option>`).join('')}</select></label>
+    <label>Workstream name<input name="name" required></label>
+    <label>First item starts on<input type="date" name="start" required value="${todayStr()}"></label>
+    <p class="tpl-note">Dates keep their spacing from the first item. Status and % complete start fresh.</p>
+    <p class="err"></p>
+    <div class="actions"><button type="button" class="danger" data-del>Delete template</button><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to plan</button></div>`;
+  const pick = () => list.find(t => t.id === form.tpl.value);
+  form.tpl.onchange = () => { form.name.value = pick().name; };
+  form.tpl.onchange();
+  form.onsubmit = e => {
+    e.preventDefault();
+    try { state = addTemplate(pick(), form.start.value, form.name.value); } catch (err) { return showErr('Could not add it: ' + err.message); }
+    commit();
+  };
+  form.querySelector('[data-del]').onclick = () => {
+    if (!confirm(`Delete the template "${pick().name}"? Plans already made from it are not affected.`)) return;
+    deleteTemplate(pick().id);
+    openTemplates();
+  };
+  dlg.showModal();
+}
+$('#addTpl').onclick = openTemplates;
+
 /* ---------- Search (File → Search…, Ctrl+K) ---------- */
 // Every word must appear somewhere in the item's name, owner or notes, or its workstream's name. Ignores filters and case.
 function searchItems(q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   return state.workstreams.flatMap(w => sorted(w.items).map(i => ({ w, i })))
-    .filter(({ w, i }) => { const text = [i.name, i.owner, i.notes, w.name].join(' ').toLowerCase(); return words.every(x => text.includes(x)); });
+    .filter(({ w, i }) => { const text = [i.name, i.owner, i.notes, w.name, ...tagsOf(i)].join(' ').toLowerCase(); return words.every(x => text.includes(x)); });
 }
 const MAX_RESULTS = 50;
 function openSearch() {
   form.innerHTML = `<h2>Search</h2>
-    <input name="q" type="search" autocomplete="off" aria-label="Search activities and milestones" placeholder="Name, owner, notes or workstream">
+    <input name="q" type="search" autocomplete="off" aria-label="Search activities and milestones" placeholder="Name, owner, tag, notes or workstream">
     <div class="results" id="sResults" aria-live="polite"></div>
     <div class="actions"><span class="sp"></span><button type="button" data-cancel>Close</button></div>`;
   const q = form.q, res = $('#sResults');
@@ -1108,6 +1255,7 @@ document.addEventListener('keydown', e => {
 });
 
 setView('plan');
+checkBackup();
 </script>
 </body>
 </html>

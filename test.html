@@ -21,9 +21,9 @@ const DAY = 864e5, d = new Date(), today = Date.UTC(d.getFullYear(), d.getMonth(
 const day = n => new Date(today + n * DAY).toISOString().slice(0, 10);
 const fixture = () => ({ name: 'Test', zoom: 'month', workstreams: [
   { id: 'w1', name: 'One', color: '#2f5d8a', items: [
-    { id: 'a1', type: 'activity', name: 'A1', start: day(-10), end: day(10), status: 'ontrack', pct: 50, owner: 'Supplier Ltd', deps: [] },
+    { id: 'a1', type: 'activity', name: 'A1', start: day(-10), end: day(10), status: 'ontrack', pct: 50, owner: 'Supplier Ltd', tags: ['Phase 1', 'Reg'], deps: [] },
     { id: 'a2', type: 'activity', name: 'A2', start: day(-5), end: day(20), status: 'notstarted', notes: 'Waiting on vendor contract', deps: ['a1'] },
-    { id: 'm1', type: 'milestone', name: 'M1', start: day(30), deps: ['a2'] },
+    { id: 'm1', type: 'milestone', name: 'M1', start: day(30), tags: ['phase 1'], deps: ['a2'] },
   ]},
   { id: 'w2', name: 'Two', color: '#3f7d5a', items: [
     { id: 'c1', type: 'activity', name: 'C1', start: day(-20), end: day(-3), status: 'complete', deps: [] },
@@ -166,6 +166,96 @@ f.onload = async () => {
       ok(w.document.querySelector('.wkend'), 'bands return at month zoom');
     }
 
+    // Tags
+    {
+      let p = fixture(); p.workstreams[0].items[0].tags = ['ok', 'also ok'];
+      w.checkPlan(p); ok(true, 'checkPlan accepts valid tags');
+      for (const [bad, why] of [['x', 'not a list'], [['a,b'], 'a comma'], [[''], 'an empty tag'], [[' pad'], 'padding'], [['x'.repeat(31)], 'too long'], [[1], 'not text'], [Array.from({ length: 21 }, (_, n) => 't' + n), 'too many']]) {
+        p = fixture(); p.workstreams[0].items[0].tags = bad;
+        throws(() => w.checkPlan(p), /invalid tags/, 'checkPlan refuses tags that are ' + why);
+      }
+      ok(JSON.stringify(w.parseTags(' a, B ,A,, b ,c')) === '["a","B","c"]', 'parseTags trims, drops blanks and repeats ignoring capitals');
+      const r = w.mergeSnippet({ workstreams: [{ name: 'One', items: [{ type: 'milestone', name: 'Tagged', start: day(5), tags: ['Snip'] }] }] });
+      ok(r.next.workstreams[0].items.find(x => x.name === 'Tagged').tags[0] === 'Snip', 'Add from JSON keeps tags');
+      throws(() => w.mergeSnippet({ workstreams: [{ name: 'One', items: [{ type: 'milestone', name: 'T', start: day(5), tags: 'Snip' }] }] }), /invalid tags/, 'Add from JSON refuses tags that are not a list');
+      const opts = () => [...w.document.querySelectorAll('#fTag option')].map(o => o.textContent).join('|');
+      ok(opts() === 'All tags|Phase 1|Reg|No tags', 'the tag filter lists each tag once, ignoring capitals');
+      const shown = () => [...w.document.querySelectorAll('#scroll .row.item')].map(r => r.dataset.id).join(',');
+      const setTag = v => { $('#fTag').value = v; $('#filters').dispatchEvent(new w.Event('change')); };
+      setTag('Phase 1'); ok(shown() === 'a1,m1', 'filtering by a tag shows items with it, ignoring capitals');
+      setTag('Reg'); ok(shown() === 'a1', 'filtering by another tag');
+      setTag('__none__'); ok(shown() === 'a2,c1,f1', 'No tags shows untagged items');
+      ok(/tag \(none\)/.test($('#filterNote').textContent), 'the printed filter note names the tag');
+      $('#fClear').click(); ok($('#fTag').value === '' && shown().split(',').length === 5, 'Clear filters clears the tag filter');
+      ok(/#Phase 1 #Reg/.test(row('a1').textContent), 'tags show beside the item');
+      ok(w.searchItems('reg').map(x => x.i.id).join() === 'a1', 'search finds an item by tag');
+      row('m1').click();
+      ok($('#form').tags.value === 'phase 1', 'the edit form shows the tags');
+      $('#form').tags.value = 'x, X, y';
+      $('#form').requestSubmit();
+      ok(JSON.stringify(item('m1').tags) === '["x","y"]', 'saving the form stores tags without repeats');
+      row('m1').click(); $('#form').tags.value = 'a'.repeat(31); $('#form').requestSubmit();
+      ok(/1 to 30/.test($('#form .err').textContent) && dlg.open, 'the form refuses a tag that is too long');
+      $('#form').tags.value = ''; $('#form').requestSubmit();
+      ok(item('m1').tags === undefined, 'clearing the tags field removes them');
+    }
+
+    // Backup reminder
+    {
+      w.save();
+      ok(!w.backupDue(), 'no backup reminder right after a change');
+      ok(w.backupDue(Date.now() + 15 * DAY) && !w.backupDue(Date.now() + 13 * DAY), 'reminder is due after 14 days of unsaved changes');
+      w.backupWrite({ snooze: Date.now() + 20 * DAY });
+      ok(!w.backupDue(Date.now() + 15 * DAY) && w.backupDue(Date.now() + 21 * DAY), 'Remind me later holds it back for a while');
+      w.backupWrite({ snooze: 0 });
+      w.noteExport();
+      ok(!w.backupDue(Date.now() + 15 * DAY), 'exporting clears the reminder until the plan changes again');
+      await new Promise(r => setTimeout(r, 5));   // a change in the same millisecond as the export would not count as later
+      w.save();
+      ok(!w.backupDue(Date.now() + 10 * DAY) && w.backupDue(Date.now() + 15 * DAY), 'a change after an export starts the 14 days again');
+      w.backupWrite({ exported: 0, first: Date.now() - 20 * DAY });
+      w.checkBackup();
+      ok(!$('#backupNote').hidden && /never been exported/.test($('#backupMsg').textContent), 'the banner shows when due, saying it was never exported');
+      $('#backupLater').click();
+      ok($('#backupNote').hidden, 'Remind me in a week hides the banner');
+      w.backupWrite({ snooze: 0 }); w.noteExport();
+      ok($('#backupNote').hidden, 'exporting hides the banner');
+    }
+
+    // Templates
+    {
+      localStorage.removeItem('programme-plan-templates-v1');
+      const ws = JSON.parse(localStorage.getItem(KEY)).workstreams[0];
+      const tpl = w.makeTemplate(ws), names = tpl.items.map(t => t.name).join();
+      ok(names === 'A1,A2,M1' && tpl.items[0].offset === 0 && tpl.items[1].offset === 5 && tpl.items[0].days === 20, 'a template keeps items in date order with offsets and lengths');
+      ok(tpl.items[1].deps[0] === tpl.items[0].ref && tpl.items.every(t => t.status === undefined && t.pct === undefined), 'a template keeps links inside the workstream and drops status and %');
+      const out = JSON.parse(JSON.stringify(w.makeTemplate({ ...ws, items: [...ws.items, { id: 'z', type: 'milestone', name: 'Z', start: day(99), deps: ['c1'] }] })));
+      ok(out.items.find(t => t.name === 'Z').deps.length === 0, 'links to other workstreams are dropped');
+      const start = '2030-01-07', made = w.instantiateTemplate(tpl, start, 'Copy');
+      ok(made.name === 'Copy' && made.items[0].start === start && made.items[0].end === '2030-01-27' && made.items[1].start === '2030-01-12' && made.items[2].start === '2030-02-16', 'adding a template shifts the dates to the new start');
+      ok(made.items[1].deps[0] === made.items[0].id && made.items.every(x => !ws.items.some(o => o.id === x.id)) && made.items[0].tags?.[0] === 'Phase 1', 'new ids, links remapped, tags kept');
+      const plan = w.addTemplate(tpl, start, 'Copy');
+      ok(plan.workstreams.length === 3 && plan.workstreams[2].name === 'Copy', 'addTemplate returns the plan with the new workstream');
+      throws(() => w.addTemplate({ ...tpl, color: 'red' }, start), /colour/, 'a damaged template colour is refused by checkPlan');
+      throws(() => w.addTemplate({ ...tpl, items: [{ ...tpl.items[0], offset: 'x' }] }, start), /invalid dates/, 'a damaged template date is refused');
+      throws(() => w.addTemplate(tpl, 'soon'), /start date/, 'a bad start date is refused');
+      throws(() => w.addTemplate(tpl, start, '  '), /name/, 'a blank name is refused');
+      w.saveTemplate(tpl); w.saveTemplate({ ...tpl, id: 'other', name: ' ONE ' });
+      ok(w.loadTemplates().length === 1 && w.loadTemplates()[0].id === 'other', 'saving a template with the same name replaces it');
+      w.deleteTemplate('other');
+      ok(w.loadTemplates().length === 0, 'a template can be deleted');
+      localStorage.setItem('programme-plan-templates-v1', '{"not":"a list"}');
+      ok(w.loadTemplates().length === 0, 'damaged template storage reads as empty');
+      localStorage.removeItem('programme-plan-templates-v1');
+      $('#addTpl').click();
+      ok(dlg.open && /No templates/.test($('#form').textContent), 'Add from template explains when there are none');
+      dlg.close();
+      $('[data-act=editws][data-ws=w1]').click();
+      $('#form [data-tpl]').click();
+      ok(w.loadTemplates()[0]?.name === 'One' && /Saved as the template/.test($('#form .err').textContent), 'Save as template in the workstream form saves it');
+      dlg.close();
+    }
+
     // Dragging bars and milestones
     const drag = (id, dx, toRow, grip) => {
       // A resize grabs 1px inside the bar's end: the border, which is where a real pointer often lands.
@@ -224,6 +314,16 @@ f.onload = async () => {
     ok(/No workstreams yet/.test($('#scroll').textContent), 'New Programme shows the empty timeline');
     w.document.querySelector('#view [data-v=report]').click();
     ok(/Highlight report/.test($('#rBody').textContent), 'the report renders for an empty plan');
+    w.document.querySelector('#view [data-v=plan]').click();
+    $('#addTpl').click();
+    ok(dlg.open && $('#form').tpl.options.length === 1 && $('#form').name.value === 'One', 'Add from template lists the saved template and fills in its name');
+    $('#form').start.value = '2030-03-04'; $('#form').name.value = 'From template';
+    $('#form').requestSubmit();
+    ok(!dlg.open && saved().workstreams.length === 1 && saved().workstreams[0].name === 'From template' && saved().workstreams[0].items[0].start === '2030-03-04', 'the dialog adds the workstream with the chosen name and start');
+    $('#addTpl').click();
+    w.confirm = () => true; $('#form [data-del]').click();
+    ok(/No templates/.test($('#form').textContent), 'deleting the last template shows the empty message');
+    dlg.close();
   } catch (e) { ok(false, 'test crashed: ' + e.stack); }
   out.textContent += fails ? `${fails} FAILED\n` : 'ALL PASS\n';
 };

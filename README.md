@@ -18,8 +18,8 @@ On first open the app shows example data. Edit or delete it.
 ```
 Programme  (one per file)
 └── Workstream          name, colour
-    ├── Activity        start and end dates, status, % complete, owner, notes, dependencies
-    └── Milestone       a single date, status, owner, notes, dependencies
+    ├── Activity        start and end dates, status, % complete, owner, tags, notes, dependencies
+    └── Milestone       a single date, status, owner, tags, notes, dependencies
 ```
 
 ## Features
@@ -47,8 +47,13 @@ Programme  (one per file)
 - Activities also have a % complete. Setting the status to Complete sets it to 100%.
 - Each item can have an owner.
 
+**Tags**
+- Give an item labels such as `Phase 2` or `Regulatory` in its edit form. Separate them with commas. Each tag is up to 30 characters, and an item can have up to 20. Tags that differ only in capitals count as the same tag.
+- Tags show beside the item's dates as `#Phase 2`, and Search finds items by tag.
+- The **All tags** filter shows items with one tag, or **No tags**. Tags are also a column in both CSV exports.
+
 **Filters** (above the timeline)
-- Filter by owner (including "No owner"), by status (including "Not complete"), and by a From and To date range.
+- Filter by owner (including "No owner"), by status (including "Not complete"), by tag (including "No tags"), and by a From and To date range.
 - **Next 3 months** sets the date range for you. **Clear filters** removes them all.
 - Filters are not saved. A printed plan says which filters were on.
 
@@ -67,10 +72,11 @@ Programme  (one per file)
 | Item | What it does |
 |---|---|
 | New Programme… | Replaces the current plan with an empty one, after asking. Export JSON first to keep the old one. |
-| Search… | Finds activities and milestones as you type (also **Ctrl+K**, or **⌘K** on a Mac). Every word must appear in the item's name, owner or notes, or its workstream's name. Click a result, or press Enter for the first one, to go to it on the timeline. Search switches to the plan, clears any filter that hides the item and expands its workstream. It then highlights the row and selects it, so pressing Enter opens it for editing. |
+| Search… | Finds activities and milestones as you type (also **Ctrl+K**, or **⌘K** on a Mac). Every word must appear in the item's name, owner, tags or notes, or its workstream's name. Click a result, or press Enter for the first one, to go to it on the timeline. Search switches to the plan, clears any filter that hides the item and expands its workstream. It then highlights the row and selects it, so pressing Enter opens it for editing. |
 | Export JSON | Saves the whole plan. Use it for backups and for sharing. |
 | Export CSV | Saves one row per item, for Excel. |
 | Add from JSON… | Merges workstreams and items from a JSON snippet into the current plan. See below. |
+| Add from template… | Adds a workstream you saved earlier as a template. See below. |
 | Import JSON… | Replaces the whole plan with an exported JSON file. |
 
 **Print menu**
@@ -79,6 +85,16 @@ Programme  (one per file)
 - Ctrl+P always prints at actual size.
 
 **Keyboard**: Tab reaches the rows. Enter or Space opens the edit form. **Ctrl+K** (**⌘K** on a Mac) opens Search, where ↓ and ↑ move between the box and the results.
+
+## Templates
+
+Use a template to repeat a piece of work, such as a standard release or onboarding workstream.
+
+- **Save:** click a workstream's name to edit it, then choose **Save as template**. Saving again under the same name replaces the template.
+- **Use:** **File → Add from template…**. Pick the template, name the new workstream, and choose the date its first item should start. Every other date keeps its distance from the first item.
+- A template keeps the items' names, owners, tags, notes, lengths and the links between them. It leaves out status and % complete, and any link to an item in a different workstream.
+- **Delete** a template in the same dialog. Plans already made from it are not affected.
+- Templates are kept in this browser, separately from any plan, so they are available in every copy of the file you open here. They are not part of Export JSON. To share one, add its workstream to a plan and use Export JSON.
 
 ## Where your data is saved
 
@@ -92,7 +108,7 @@ The plan is saved automatically in the browser's local storage. Keep in mind:
   2. Move the file.
   3. Open it and use **File → Import JSON…**.
 
-- **Clearing browsing data deletes the plan.** Export regularly.
+- **Clearing browsing data deletes the plan.** Export regularly. If the plan has changed since your last export and 14 days have passed, an amber reminder appears above the timeline. Use **Export JSON now**, or **Remind me in a week**. Importing a file counts as an export. The reminder dates, like templates, are kept in the browser and not in the plan.
 - If the browser can't save (its storage is full or blocked), a red warning appears above the timeline. Use **Export JSON** straight away to keep your changes.
 - If the plan is open in two tabs, saving in one tab updates the other.
 
@@ -145,9 +161,9 @@ Paste the result into **Add from JSON…**.
 
 - **One file:** `programme-plan.html` holds the HTML, the CSS and plain JavaScript. There is no build step, no framework and no dependencies.
 - **Data:** one `state` object, saved to `localStorage` under the key `programme-plan-v1:<file path>`. Its shape is the same as Export JSON (format B in the top-of-file comment).
-- **Validation:** `checkPlan()` checks every imported value that ends up in the page or in date calculations. It also checks that ids are unique and that dependencies have no loops. Imported files are treated as untrusted. Both **Import JSON** and `mergeSnippet()` (Add from JSON) run it before anything is saved.
+- **Validation:** `checkPlan()` checks every imported value, tags included, that ends up in the page or in date calculations. It also checks that ids are unique and that dependencies have no loops. Imported files are treated as untrusted. Both **Import JSON** and `mergeSnippet()` (Add from JSON) run it before anything is saved.
 - **Drawing:** `render()` builds the timeline and `drawDeps()` draws the arrows as SVG over it. `renderReport()` builds the report.
-- **Tests:** `test.html` loads the app in an iframe and checks `checkPlan`, `mergeSnippet`, `reportData`, the warning shown when saving fails, and plan recovery. Run it from this folder:
+- **Tests:** `test.html` loads the app in an iframe and checks `checkPlan`, `mergeSnippet`, `reportData`, tags, templates, the backup reminder, the warning shown when saving fails, and plan recovery. Run it from this folder:
 
   ```sh
   google-chrome --headless=new --allow-file-access-from-files --user-data-dir="$(mktemp -d)" \
