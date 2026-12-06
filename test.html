@@ -146,8 +146,27 @@ f.onload = async () => {
     ok(dlg.open && /Search/.test($('#form h2').textContent), 'File → Search… opens the search');
     dlg.close();
 
-    // Dragging bars and milestones
     const item = id => JSON.parse(localStorage.getItem(KEY)).workstreams.flatMap(x => x.items.map(i => ({ ...i, ws: x.id }))).find(i => i.id === id);
+
+    // Weekend shading
+    {
+      const num = el => parseFloat(/\+ ([\d.]+)px/.exec(el.style.left)[1]);
+      const bands = [...w.document.querySelectorAll('.wkend')];
+      const bar = w.document.querySelector('[data-mark="a1"]'), a1 = item('a1');
+      const px = parseFloat(bar.style.width) / 21;   // a1 lasts 21 days
+      const barX = parseFloat(bar.style.left), wd0 = new Date(a1.start + 'T00:00:00Z').getUTCDay();
+      const wdOf = b => (((wd0 + Math.round((num(b) - barX) / px)) % 7) + 7) % 7;
+      ok(bands.length > 4, 'weekend bands are drawn');
+      ok(bands.every(b => b.offsetWidth > 0 && b.offsetWidth <= 2 * px + 1), 'each band is at most two days wide');
+      ok(bands.every((b, i) => wdOf(b) === 6 || (i === 0 && wdOf(b) === 0)), 'bands start on a Saturday (or a Sunday at the very start)');
+      ok(bands.slice(1, -1).every(b => Math.abs(b.offsetWidth - 2 * px) < 1), 'a full weekend band covers Saturday and Sunday');
+      w.document.querySelector('#zoom [data-z=quarter]').click();
+      ok(!w.document.querySelector('.wkend'), 'bands are left out when zoomed out too far to read');
+      w.document.querySelector('#zoom [data-z=month]').click();
+      ok(w.document.querySelector('.wkend'), 'bands return at month zoom');
+    }
+
+    // Dragging bars and milestones
     const drag = (id, dx, toRow, grip) => {
       // A resize grabs 1px inside the bar's end: the border, which is where a real pointer often lands.
       const el = $(`[data-mark="${id}"]`), b = el.getBoundingClientRect(), y = b.top + b.height / 2;
