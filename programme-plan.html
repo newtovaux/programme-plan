@@ -69,7 +69,6 @@ B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" 
         "id": "ws-delivery",                required, unique.
         "name": "Delivery",                 required.
         "color": "#3f7d5a",                 required.
-        "collapsed": false,                 optional.
         "items": [
           { "id": "a1", "type": "activity", "name": "Build phase 1", "start": "2027-01-10", "end": "2027-03-05",
             "status": "ontrack", "pct": 40, "owner": "Supplier", "tags": ["Phase 1"], "notes": "", "deps": [] },
@@ -315,6 +314,7 @@ body.reporting .planonly{display:none}
 const OLD_KEY = 'programme-plan-v1';
 const KEY = OLD_KEY + ':' + location.pathname;
 const DAY = 864e5;
+const UI_KEY = 'programme-plan-ui-v1:' + location.pathname;   // which workstreams are collapsed: view state, kept out of the plan so it never counts as a change
 const BACKUP_KEY = 'programme-plan-backup-v1:' + location.pathname;   // not prefixed with OLD_KEY, so plan recovery ignores it
 const LEGACY_TEMPLATE_KEY = 'programme-plan-templates-v1';            // templates used to live here, shared by every copy of the file
 const BACKUP_DAYS = 14, SNOOZE_DAYS = 7;
@@ -379,7 +379,11 @@ function load() {
       localStorage.removeItem(OLD_KEY);
     }
     const s = JSON.parse(raw);
-    if (s && Array.isArray(s.workstreams)) return withTemplates(s);
+    if (s && Array.isArray(s.workstreams)) {
+      const old = takeLegacyCollapsed(s), ui = loadUi();
+      collapsed = ui || new Set(old);
+      return withTemplates(s);
+    }
   } catch {}
   return null;
 }
@@ -474,7 +478,19 @@ function checkPlan(s) {
   };
   items.forEach(visit);
 }
+// Collapsed workstreams are view state: kept in their own key, never in the plan, so toggling one is not a change to export.
+let collapsed = new Set();
+function loadUi() { try { const u = JSON.parse(localStorage.getItem(UI_KEY)); if (Array.isArray(u)) return new Set(u.filter(x => typeof x === 'string')); } catch {} return null; }
+function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify([...collapsed])); } catch {} }
+function setCollapsed(id, on) { on ? collapsed.add(id) : collapsed.delete(id); saveUi(); }
+// Plans saved before this kept "collapsed" in the plan: take it as the starting view state, then drop it from the plan.
+function takeLegacyCollapsed(s) {
+  const old = s.workstreams.filter(w => w && w.collapsed === true).map(w => w.id);
+  s.workstreams.forEach(w => { if (w && 'collapsed' in w) delete w.collapsed; });
+  return old;
+}
 function save() {
+  state.workstreams.forEach(w => delete w.collapsed);   // however it got there (an import, a pasted snippet)
   try { localStorage.setItem(KEY, JSON.stringify(state)); $('#saveErr').hidden = true; }
   catch { $('#saveErr').hidden = false; }
   const b = backupInfo(), now = Date.now();
@@ -641,7 +657,7 @@ function render() {
       span = `<div class="span" style="left:${X(s)}px;width:${((e - s) / DAY + 1) * px}px;background:${w.color}"></div>`;
     }
     rows += `<div class="row ws" data-ws="${w.id}" style="--c:${esc(w.color)}">
-      <div class="label"><button class="chev" data-act="toggle" data-ws="${w.id}" aria-expanded="${!w.collapsed}" title="${w.collapsed ? 'Expand' : 'Collapse'}">${w.collapsed ? '▸' : '▾'}</button><span class="sw"></span><span class="name" data-act="editws" data-ws="${w.id}" title="Edit workstream" tabindex="0" role="button">${esc(w.name)}${w.collapsed ? ` <span class="cnt">(${items.length})</span>` : ''}</span>
+      <div class="label"><button class="chev" data-act="toggle" data-ws="${w.id}" aria-expanded="${!collapsed.has(w.id)}" title="${collapsed.has(w.id) ? 'Expand' : 'Collapse'}">${collapsed.has(w.id) ? '▸' : '▾'}</button><span class="sw"></span><span class="name" data-act="editws" data-ws="${w.id}" title="Edit workstream" tabindex="0" role="button">${esc(w.name)}${collapsed.has(w.id) ? ` <span class="cnt">(${items.length})</span>` : ''}</span>
         <span class="tools">
           <button data-act="up" data-ws="${w.id}" title="Move up" ${wi === 0 ? 'disabled' : ''}>↑</button>
           <button data-act="down" data-ws="${w.id}" title="Move down" ${wi === state.workstreams.length - 1 ? 'disabled' : ''}>↓</button>
@@ -649,7 +665,7 @@ function render() {
           <button data-act="add" data-type="milestone" data-ws="${w.id}" title="Add milestone">+ MS</button>
         </span></div>
       <div class="track" style="width:${W}px">${span}</div></div>`;
-    (w.collapsed ? [] : items).forEach(i => {
+    (collapsed.has(w.id) ? [] : items).forEach(i => {
       const s = toT(i.start), e = toT(itemEnd(i));
       const days = (e - s) / DAY + 1;
       const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)} · ${days}d`;
@@ -725,7 +741,7 @@ function revealItem(id) {
   if (!i) return;
   if (view !== 'plan') setView('plan');
   if (!matches(i)) Object.assign(filt, NO_FILTER);
-  if (w.collapsed) { w.collapsed = false; save(); }
+  if (collapsed.has(w.id)) setCollapsed(w.id, false);
   scrollToDate(toT(i.start));
   const row = $(`#scroll .row.item[data-id="${id}"]`), sc = $('#scroll');
   sc.scrollTop = Math.max(0, row.offsetTop - sc.clientHeight / 2);
@@ -873,7 +889,7 @@ $('#scroll').addEventListener('click', e => {
   else if (act === 'addws') openWs();
   else if (act === 'up' && i > 0) { [L[i - 1], L[i]] = [L[i], L[i - 1]]; save(); render(); }
   else if (act === 'down' && i < L.length - 1) { [L[i + 1], L[i]] = [L[i], L[i + 1]]; save(); render(); }
-  else if (act === 'toggle') { L[i].collapsed = !L[i].collapsed; save(); render(); }
+  else if (act === 'toggle') { setCollapsed(L[i].id, !collapsed.has(L[i].id)); render(); }
   else if (act === 'clearf') { Object.assign(filt, NO_FILTER); refit(); }
 });
 
@@ -940,7 +956,7 @@ $('#filters').addEventListener('change', () => {
 });
 $('#fNext3').onclick = () => { filt.from = todayStr(); filt.to = addDays(filt.from, 91); refit(); };
 $('#fClear').onclick = () => { Object.assign(filt, NO_FILTER); refit(); };
-const collapseAll = c => { state.workstreams.forEach(w => w.collapsed = c); save(); render(); };
+const collapseAll = c => { state.workstreams.forEach(w => c ? collapsed.add(w.id) : collapsed.delete(w.id)); saveUi(); render(); };
 $('#collapseAll').onclick = () => collapseAll(true);
 $('#expandAll').onclick = () => collapseAll(false);
 // After a filter change: show the start of the chosen window, or today if none.

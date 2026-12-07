@@ -189,7 +189,7 @@ f.onload = async () => {
     ok(!row('f1'), 'setup: the item is hidden by a filter, a collapsed workstream and the report view');
     search('far future');
     ok($('#report').hidden && $('#fOwner').value === '' && inView('f1'), 'search switches to the plan, clears the hiding filter, expands the workstream and shows the item');
-    ok(JSON.parse(localStorage.getItem(KEY)).workstreams[1].collapsed === false, 'the expanded workstream is saved');
+    ok($('[data-act=toggle][data-ws=w2]').getAttribute('aria-expanded') === 'true' && !JSON.parse(localStorage.getItem(KEY)).workstreams.some(x => 'collapsed' in x), 'the expanded workstream is remembered outside the plan');
     $('#search').click();
     ok(dlg.open && /Search/.test($('#form h2').textContent), 'File → Search… opens the search');
     dlg.close();
@@ -294,6 +294,16 @@ f.onload = async () => {
 
     // Backup reminder
     {
+      // Collapsing is view state: it must not touch the plan, the export or the changed time
+      const before = JSON.stringify(w.backupInfo()), planBefore = localStorage.getItem(KEY);
+      $('[data-act=toggle][data-ws=w2]').click();
+      $('#collapseAll').click();
+      ok(JSON.stringify(w.backupInfo()) === before && localStorage.getItem(KEY) === planBefore, 'collapsing and expanding leave the saved plan and the changed time alone');
+      ok($('[data-act=toggle][data-ws=w2]').getAttribute('aria-expanded') === 'false' && JSON.parse(localStorage.getItem('programme-plan-ui-v1:' + w.location.pathname)).includes('w2'), 'the collapsed state is kept in its own key');
+      $('#expandAll').click();
+      ok(!JSON.stringify(JSON.parse(localStorage.getItem(KEY))).includes('collapsed'), 'the saved plan has no collapsed field');
+      const s0 = JSON.parse(localStorage.getItem(KEY)); s0.workstreams[0].collapsed = true;
+      ok(JSON.stringify(w.takeLegacyCollapsed(s0)) === JSON.stringify([s0.workstreams[0].id]) && !('collapsed' in s0.workstreams[0]), 'an older plan\'s collapsed flags are moved out of the plan');
       w.save();
       ok(!w.backupDue(), 'no backup reminder right after a change');
       ok(w.backupDue(Date.now() + 15 * DAY) && !w.backupDue(Date.now() + 13 * DAY), 'reminder is due after 14 days of unsaved changes');
