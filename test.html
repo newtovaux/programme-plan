@@ -157,6 +157,41 @@ f.onload = async () => {
       ok(!doc.querySelector('script, image, foreignObject') && !/on\w+=/.test(decodeURIComponent(href)), 'the favicon contains no scripts or external content');
     }
 
+    // Add items from JSON to one workstream
+    {
+      const base = JSON.parse(localStorage.getItem(KEY)), n = ws => base.workstreams.find(x => x.id === ws).items.length;
+      const list = [{ id: 'q', type: 'activity', name: 'Into two', start: day(60), end: day(70) }, { type: 'milestone', name: 'Into two ms', start: day(71), dependsOn: ['q', 'M1'] }];
+      const r = w.mergeSnippet(list, 'w2'), w2 = r.next.workstreams.find(x => x.id === 'w2');
+      ok(r.items === 2 && r.newWs === 0 && w2.items.length === n('w2') + 2 && r.next.workstreams.length === 2, 'a list of items is added to the chosen workstream, creating no workstream');
+      ok(r.next.workstreams.find(x => x.id === 'w1').items.length === n('w1'), 'other workstreams are untouched');
+      const ms = w2.items.find(x => x.name === 'Into two ms');
+      ok(ms.deps.length === 2 && ms.deps[1] === 'm1' && w2.items.some(x => x.id === ms.deps[0]), 'links resolve to local ids and to items in other workstreams');
+      ok(w.mergeSnippet({ items: list }, 'w2').items === 2, 'an object with "items" works too');
+      const same = w.mergeSnippet([{ type: 'milestone', name: 'Dup name WS', start: day(5) }], 'w1');
+      ok(same.next.workstreams.find(x => x.id === 'w1').items.some(x => x.name === 'Dup name WS'), 'items go to the chosen workstream by id');
+      throws(() => w.mergeSnippet({ workstreams: [] }, 'w2'), /list of items/, 'a whole-workstream snippet is refused with a pointer to Add from JSON');
+      throws(() => w.mergeSnippet('x', 'w2'), /list of items/, 'something that is not a list is refused');
+      throws(() => w.mergeSnippet(list, 'gone'), /no longer exists/, 'a workstream that has gone is refused');
+      throws(() => w.mergeSnippet([{ type: 'activity', name: 'Bad', start: day(1), end: day(-1) }], 'w2'), /end date/, 'the usual checks apply: an end before the start is refused');
+      throws(() => w.mergeSnippet([{ type: 'milestone', name: 'X', start: day(1), tags: 'a' }], 'w2'), /invalid tags/, 'bad tags are refused');
+      ok(w.mergeSnippet({ workstreams: [{ name: 'two', items: [{ type: 'milestone', name: 'Old way', start: day(5) }] }] }).items === 1, 'the File menu form still works');
+      // through the dialog
+      $('[data-act=editws][data-ws=w2]').click();
+      $('#form [data-json]').click();
+      ok(/Add items to Two/.test($('#form h2').textContent), 'the workstream form has Add items from JSON…, opening a dialog named for the workstream');
+      $('#form').json.value = '[{"type":"milestone","name":"Via dialog","start":"2031-01-05"}]';
+      $('#form').requestSubmit();
+      ok(/added to Two/.test($('#form').textContent) && JSON.parse(localStorage.getItem(KEY)).workstreams[1].items.some(x => x.name === 'Via dialog'), 'the dialog adds the items to that workstream and says so');
+      $('#form [data-cancel]').click();
+      $('[data-act=editws][data-ws=w2]').click(); $('#form [data-json]').click();
+      $('#form').json.value = '[{"type":"milestone"}]'; $('#form').requestSubmit();
+      ok(/needs a "name"/.test($('#form .err').textContent) && dlg.open, 'the dialog shows the error and adds nothing');
+      dlg.close();
+      // remove what the dialog added so later tests see the original plan
+      const cur = JSON.parse(localStorage.getItem(KEY)); cur.workstreams[1].items = cur.workstreams[1].items.filter(x => x.name !== 'Via dialog');
+      localStorage.setItem(KEY, JSON.stringify(cur)); w.dispatchEvent(new w.StorageEvent('storage', { key: KEY, newValue: JSON.stringify(cur) }));
+    }
+
     // Weekend shading
     {
       const num = el => parseFloat(/\+ ([\d.]+)px/.exec(el.style.left)[1]);

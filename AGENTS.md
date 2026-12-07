@@ -9,9 +9,10 @@ The authoritative specification is the comment at the top of `programme-plan.htm
 | You want to… | Produce | The person uses |
 |---|---|---|
 | **Add** new activities, milestones or workstreams | A **snippet** (format A) | File → Add from JSON… |
+| **Add** activities or milestones to **one named workstream** | A bare **list of items** (format C) | Click the workstream's name → Add items from JSON… |
 | **Change or delete** existing items, or restructure the plan | A **full plan** (format B), edited from their export | File → Import JSON… (replaces the whole plan) |
 
-Add from JSON only ever adds. It cannot update or remove an existing item, and adding the same snippet twice creates duplicates. To change anything that already exists, you need format B.
+Add from JSON (formats A and C) only ever adds. It cannot update or remove an existing item, and adding the same snippet twice creates duplicates. To change anything that already exists, you need format B.
 
 ### Workflow for changing an existing plan
 
@@ -68,6 +69,22 @@ Importing a file also counts as a backup in the app, so a reminder to export fir
   2. the id of an item already in the plan (from the export);
   3. the exact name of an item, in the snippet or the plan. A name must match **exactly one** item, otherwise the whole snippet is refused. Prefer ids when names repeat.
 - The whole snippet is checked first. If anything is wrong **nothing** is added, and the message names the item. Tell the person to paste the message back to you if that happens.
+
+## Format C: items for one workstream
+
+Use this when the person has chosen a workstream and only wants new activities or milestones in it. It is the same as format A without the workstream wrapper.
+
+```json
+[
+  { "id": "pilot", "type": "activity", "name": "Pilot in two areas",
+    "start": "2027-02-01", "end": "2027-03-31", "owner": "Delivery Lead" },
+  { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["pilot"] }
+]
+```
+
+- The body is a JSON list of items, or `{ "items": [ … ] }`. Do **not** include `workstreams`, a workstream `name` or a `color`: the items go to the workstream the person opened, whatever it is called, and a body with `workstreams` is refused.
+- Every item rule from format A applies, including `dependsOn` (a local `id`, an existing item's id, or an exact, unique name; links to items in other workstreams are fine), and the all-or-nothing check.
+- Items are only added, never updated, so this cannot change an existing item either.
 
 ## Format B: full plan (Import JSON)
 
@@ -146,7 +163,7 @@ A template is a workstream with **relative** dates, so it can be added to a plan
 2. Every date is real, in `YYYY-MM-DD` form. Every activity has `end >= start`. Milestones have no `end`.
 3. Every `status` is one of the five allowed values. Every `pct` is a number from 0 to 100. Every `color` is `#` plus six hex digits.
 4. Format B: all ids are unique and match `^[A-Za-z0-9_-]{1,40}$`. Every id in `deps` exists. No item depends on itself, and there is no cycle.
-5. Format A: each name used in `dependsOn` matches exactly one item.
+5. Formats A and C: each name used in `dependsOn` matches exactly one item. Format C has no `workstreams` wrapper.
 6. Tags are 1 to 30 characters, with no commas, and at most 20 per item.
 7. For changes, you kept all existing ids and changed only what was asked.
 8. Format B: `templates` is still there and unchanged, unless you were asked to change it. Each template has a unique `id`, non-negative whole-number `offset`s and `days`, unique `ref`s, and `deps` that only name refs in the same template.
@@ -154,7 +171,7 @@ A template is a workstream with **relative** dates, so it can be added to a plan
 
 ## Common mistakes
 
-- Giving a snippet to Import JSON, or a full plan to Add from JSON. The two are different shapes: Import needs `id` and `color` on every workstream and `id` on every item.
+- Giving a snippet to Import JSON, or a full plan to Add from JSON. For one workstream, wrapping the list in `workstreams` (format C takes the bare list). The two are different shapes: Import needs `id` and `color` on every workstream and `id` on every item.
 - Using Add from JSON to "update" an item. This creates a duplicate.
 - Using names in `deps` in a full plan. They must be ids.
 - Setting `end` as the day **after** the last working day. It is inclusive.

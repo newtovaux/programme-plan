@@ -144,6 +144,15 @@ The plan is saved automatically in the browser's local storage. Keep in mind:
 - Dates are `YYYY-MM-DD`. An activity's `end` is its last day. A milestone has `start` only.
 - The whole snippet is checked first. If anything is wrong, nothing is added and the message says which item is the problem.
 
+**Adding items to one workstream:** click the workstream's name and choose **Add items from JSON…**. Paste a list of activities and milestones, or `{ "items": [ … ] }`, with the same item fields as above. They are added to that workstream, whatever its name, and `dependsOn` works as before. Nothing is added if anything is wrong.
+
+```json
+[
+  { "type": "activity", "name": "Pilot in two areas", "start": "2027-02-01", "end": "2027-03-31" },
+  { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["Pilot in two areas"] }
+]
+```
+
 **For AI agents**, `AGENTS.md` explains which format to use, how to amend an existing plan, and a checklist to run before replying. Point the agent at it.
 
 **The full specification** of both formats, the snippet and the full export, is in a comment at the very top of `programme-plan.html`. It lists every field, the allowed values and the rules. To have another AI agent generate work for the plan:

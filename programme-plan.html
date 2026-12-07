@@ -8,7 +8,7 @@ AI agents: read AGENTS.md first (https://github.com/newtovaux/programme-plan/blo
 or the AGENTS.md file next to this one). It says which format to use, how to amend an existing
 plan safely, and gives a checklist to run before replying. This comment is the full specification.
 
-There are two ways to load JSON, both in the File menu:
+There are three ways to load JSON. A and B are in the File menu, C is in a workstream's edit form:
 
   A) "Add from JSON…"  MERGES a snippet into the current plan.   Use this to add work.
   B) "Import JSON…"    REPLACES the whole plan with a full export.
@@ -79,6 +79,15 @@ B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" 
     ]
   }
   Here every id is required and unique, and "deps" lists item ids only (not names).
+
+C) ITEMS for one workstream ("Add items from JSON…", in the edit form of a workstream: click its name).
+  A list of items, or { "items": [ … ] }. The item fields and rules are exactly those in A. The items are
+  added to that workstream, so there is no workstream "name" or "color" here. "dependsOn" works as in A.
+  Like A, items are always added as new, and nothing is added if anything is wrong.
+    [
+      { "type": "activity", "name": "Pilot in two areas", "start": "2027-02-01", "end": "2027-03-31" },
+      { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["Pilot in two areas"] }
+    ]
 
 TEMPLATES (optional, format B only). "templates" is a list of reusable workstreams, kept in the plan
 and in the export. Users add one with File > Add from template. Keep the list when you edit a plan.
@@ -813,7 +822,9 @@ function openWs(ws) {
   form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} workstream</h2>
     <label>Name<input name="name" required value="${esc(ws.name)}"></label>
     <label>Colour<input type="color" name="color" value="${ws.color}"></label>
-    ${isNew ? '' : '<button type="button" data-tpl>Save as template</button><p class="tpl-note">Keeps its items, with dates relative to the first one, so you can add it to any plan from File → Add from template.</p>'}${actions(!isNew)}`;
+    ${isNew ? '' : '<button type="button" data-json>Add items from JSON…</button> <button type="button" data-tpl>Save as template</button><p class="tpl-note">Keeps its items, with dates relative to the first one, so you can add it to any plan from File → Add from template.</p>'}${actions(!isNew)}`;
+  const jsonBtn = form.querySelector('[data-json]');
+  if (jsonBtn) jsonBtn.onclick = () => openSnippet(findWs(ws.id) || ws);
   const tplBtn = form.querySelector('[data-tpl]');
   if (tplBtn) tplBtn.onclick = () => {
     saveTemplate(makeTemplate(findWs(ws.id) || ws));
@@ -1098,16 +1109,24 @@ $('#file').onchange = async e => {
 
 /* ---------- Add from JSON: merge a snippet (format documented in the comment at the top of this file) ---------- */
 // Returns a copy of the plan with the snippet merged in; throws with a readable message if anything is wrong.
-function mergeSnippet(snip) {
+// With `target` (a workstream id) the snippet is just the items to add to that workstream: a list, or { "items": [ … ] }.
+function mergeSnippet(snip, target) {
   const bad = m => { throw new Error(m); };
-  if (!snip || typeof snip !== 'object' || !Array.isArray(snip.workstreams)) bad('Expected an object like { "workstreams": [ … ] }.');
   const next = JSON.parse(JSON.stringify(state));
+  if (target) {
+    const tw = next.workstreams.find(x => x.id === target);
+    if (!tw) bad('That workstream no longer exists.');
+    const items = Array.isArray(snip) ? snip : snip && typeof snip === 'object' && !('workstreams' in snip) ? snip.items : null;
+    if (!Array.isArray(items)) bad('Expected a list of items like [ { "type": "activity", … } ], or { "items": [ … ] }. To add whole workstreams, use File → Add from JSON.');
+    snip = { workstreams: [{ name: tw.name, items }] };
+  }
+  if (!snip || typeof snip !== 'object' || !Array.isArray(snip.workstreams)) bad('Expected an object like { "workstreams": [ … ] }.');
   const added = [], localIds = new Map();
   let newWs = 0;
   snip.workstreams.forEach((sw, n) => {
     if (!sw || typeof sw.name !== 'string' || !sw.name.trim()) bad(`Workstream ${n + 1} needs a "name".`);
     const key = sw.name.trim().toLowerCase();
-    let w = next.workstreams.find(x => x.name.trim().toLowerCase() === key);
+    let w = target ? next.workstreams.find(x => x.id === target) : next.workstreams.find(x => x.name.trim().toLowerCase() === key);
     if (!w) {
       w = { id: uid(), name: sw.name.trim(), color: sw.color ?? COLORS[next.workstreams.length % COLORS.length], items: [] };
       next.workstreams.push(w);
@@ -1149,30 +1168,36 @@ function mergeSnippet(snip) {
   return { next, items: added.length, newWs };
 }
 
-function openSnippet() {
-  form.innerHTML = `<h2>Add from JSON</h2>
+// With a workstream: add activities and milestones to that workstream only.
+function openSnippet(ws) {
+  form.innerHTML = ws ? `<h2>Add items to ${esc(ws.name)}</h2>
+    <label>Paste a JSON list of activities and milestones. They are always added as new, to this workstream. The format is described in a comment at the top of this file.
+      <textarea name="json" rows="12" spellcheck="false" style="font:12px ui-monospace,monospace"
+        placeholder='[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"},{"type":"milestone","name":"Pilot complete","start":"2027-03-31"}]'></textarea></label>`
+    : `<h2>Add from JSON</h2>
     <label>Paste JSON. Workstreams are matched by name; items are always added as new. The format is described in a comment at the top of this file.
       <textarea name="json" rows="12" spellcheck="false" style="font:12px ui-monospace,monospace"
-        placeholder='{"workstreams":[{"name":"Delivery","items":[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"}]}]}'></textarea></label>
+        placeholder='{"workstreams":[{"name":"Delivery","items":[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"}]}]}'></textarea></label>`;
+  form.insertAdjacentHTML('beforeend', `
     <label>…or load a .json file<input type="file" name="snipFile" accept=".json,application/json"></label>
     <p class="err"></p>
-    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to plan</button></div>`;
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to ${ws ? 'workstream' : 'plan'}</button></div>`);
   form.snipFile.onchange = async e => { const f = e.target.files[0]; if (f) form.json.value = await f.text(); };
   form.onsubmit = e => {
     e.preventDefault();
     let snip, r;
     try { snip = JSON.parse(form.json.value); } catch (err) { return showErr('That isn\'t valid JSON: ' + err.message); }
-    try { r = mergeSnippet(snip); } catch (err) { return showErr(err.message); }
+    try { r = mergeSnippet(snip, ws?.id); } catch (err) { return showErr(err.message); }
     state = r.next;
     save(); refresh();
-    form.innerHTML = `<h2>Added</h2><p>${r.items} item${r.items === 1 ? '' : 's'} added${r.newWs ? `, in ${r.newWs} new workstream${r.newWs === 1 ? '' : 's'}` : ''}.</p>
+    form.innerHTML = `<h2>Added</h2><p>${r.items} item${r.items === 1 ? '' : 's'} added${ws ? ` to ${esc(ws.name)}` : ''}${r.newWs ? `, in ${r.newWs} new workstream${r.newWs === 1 ? '' : 's'}` : ''}.</p>
       <div class="actions"><span class="sp"></span><button class="primary" data-cancel>Done</button></div>`;
     form.onsubmit = ev => { ev.preventDefault(); dlg.close(); };
   };
   dlg.showModal();
   form.json.focus();
 }
-$('#addJson').onclick = openSnippet;
+$('#addJson').onclick = () => openSnippet();
 
 /* ---------- workstream templates ---------- */
 // A template keeps a workstream's items with dates relative to its earliest start, so it can be added later from any date.
