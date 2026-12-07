@@ -148,6 +148,15 @@ f.onload = async () => {
 
     const item = id => JSON.parse(localStorage.getItem(KEY)).workstreams.flatMap(x => x.items.map(i => ({ ...i, ws: x.id }))).find(i => i.id === id);
 
+    // Favicon: an inline SVG, so the single file still needs nothing else
+    {
+      const link = w.document.querySelector('link[rel=icon]'), href = link?.getAttribute('href') || '';
+      ok(/^data:image\/svg\+xml,/.test(href), 'the page has an inline SVG favicon');
+      const doc = new DOMParser().parseFromString(decodeURIComponent(href.replace(/^data:image\/svg\+xml,/, '')), 'image/svg+xml');
+      ok(!doc.querySelector('parsererror') && doc.documentElement.localName === 'svg' && doc.documentElement.getAttribute('viewBox') === '0 0 32 32', 'the favicon is well-formed SVG');
+      ok(!doc.querySelector('script, image, foreignObject') && !/on\w+=/.test(decodeURIComponent(href)), 'the favicon contains no scripts or external content');
+    }
+
     // Weekend shading
     {
       const num = el => parseFloat(/\+ ([\d.]+)px/.exec(el.style.left)[1]);
