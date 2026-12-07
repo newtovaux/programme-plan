@@ -62,10 +62,11 @@ Programme  (one per file)
 - Headline figures: overall % complete (weighted by duration) and a count of items at each status.
 - Sections:
   - *Needs attention*, with the reason for each item;
+  - *Activities to complete and milestones due in the next 2 weeks*: open activities that end, and open milestones that fall, from the *As at* date to 14 days after it, in date order, with a *When* column ("Ends tomorrow", "Due in 9 days"). It ignores the look-ahead setting. Anything already past its date is under *Needs attention* instead;
   - *Milestones due*;
   - *Activities starting*;
   - *Completed since last report*.
-- Click a row to edit that item. Export the report with **Export report CSV**.
+- Click a row to edit that item. Export the report with **Export report CSV**. The *Why / when* column holds the reason or the due text.
 
 **File menu**
 

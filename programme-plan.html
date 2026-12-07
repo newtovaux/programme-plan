@@ -965,8 +965,16 @@ function reportData() {
     i.type === 'activity' && i.start < asAt && st(i) === STATUS.notstarted && 'Should have started',
     (i.deps || []).some(d => violates(d, i)) && 'Starts before a predecessor ends',
   ].filter(Boolean).join('; ');
-  return { asAt, since, ahead, all, sections: [
+  // Fixed two-week window, whatever the look-ahead: open activities that end, and open milestones that fall, from the as-at date.
+  // Earlier ones that are still open are overdue and are under "Needs attention".
+  const soon = addDays(asAt, 14);
+  const days = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  const dueSoon = open.filter(x => itemEnd(x.i) >= asAt && itemEnd(x.i) <= soon)
+    .sort((a, b) => itemEnd(a.i).localeCompare(itemEnd(b.i)) || a.i.name.localeCompare(b.i.name))
+    .map(x => ({ ...x, why: `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days((toT(itemEnd(x.i)) - toT(asAt)) / DAY)}` }));
+  return { asAt, since, ahead, soon, all, sections: [
     { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
+    { title: `Activities to complete and milestones due in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: dueSoon },
     { title: `Milestones due by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'milestone' && x.i.start >= asAt && x.i.start <= ahead) },
     { title: `Activities starting by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'activity' && x.i.start >= asAt && x.i.start <= ahead) },
     // shortcut: no completion date is recorded, so "completed since" means marked complete with an end date on/after the last report; upgrade with change history.
@@ -974,9 +982,9 @@ function reportData() {
   ]};
 }
 
-function reportTable(rows, withWhy) {
+function reportTable(rows, withWhy, whyLabel = 'Why') {
   if (!rows.length) return '<p class="none">None.</p>';
-  return `<div class="tw"><table><thead><tr><th>Item</th><th>Workstream</th><th>Dates</th><th>Status</th><th>Owner</th>${withWhy ? '<th>Why</th>' : ''}</tr></thead><tbody>${rows.map(({ w, i, why }) => {
+  return `<div class="tw"><table><thead><tr><th>Item</th><th>Workstream</th><th>Dates</th><th>Status</th><th>Owner</th>${withWhy ? `<th>${whyLabel}</th>` : ''}</tr></thead><tbody>${rows.map(({ w, i, why }) => {
     const S = st(i);
     const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`;
     return `<tr data-id="${i.id}" tabindex="0"><td>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</td><td>${esc(w.name)}</td><td>${dates}</td>
@@ -996,7 +1004,7 @@ function renderReport() {
   $('#rBody').innerHTML = `<h2>Highlight report</h2>
     <p class="sub">As at ${nice(d.asAt)} · looking ahead to ${nice(d.ahead)} · changes since ${nice(d.since)}</p>
     <div class="tiles">${tiles}</div>` +
-    d.sections.map(s => `<h3>${esc(s.title)} <span class="cnt">(${s.rows.length})</span></h3>${reportTable(s.rows, s.withWhy)}`).join('');
+    d.sections.map(s => `<h3>${esc(s.title)} <span class="cnt">(${s.rows.length})</span></h3>${reportTable(s.rows, s.withWhy, s.whyLabel)}`).join('');
 }
 
 $('#report').addEventListener('change', e => {
@@ -1010,7 +1018,7 @@ $('#rBody').addEventListener('click', e => {
 });
 $('#rCsv').onclick = () => {
   const d = reportData();
-  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Tags', 'Why', 'Notes']];
+  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Tags', 'Why / when', 'Notes']];
   d.sections.forEach(s => s.rows.forEach(({ w, i, why }) => {
     const act = i.type === 'activity';
     rows.push([d.asAt, s.title, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '', st(i).label, act ? pctOf(i) : '', i.owner, tagsOf(i).join('; '), why || '', i.notes]);
