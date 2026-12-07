@@ -965,13 +965,14 @@ function reportData() {
     i.type === 'activity' && i.start < asAt && st(i) === STATUS.notstarted && 'Should have started',
     (i.deps || []).some(d => violates(d, i)) && 'Starts before a predecessor ends',
   ].filter(Boolean).join('; ');
-  // Fixed two-week window, whatever the look-ahead: open activities that end, and open milestones that fall, from the as-at date.
-  // Earlier ones that are still open are overdue and are under "Needs attention".
+  // Fixed two-week window, whatever the look-ahead: open activities that end, and open milestones that fall, by two weeks after the as-at date.
+  // Open ones already past their date are included (as overdue); they are also under "Needs attention".
   const soon = addDays(asAt, 14);
-  const days = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
-  const dueSoon = open.filter(x => itemEnd(x.i) >= asAt && itemEnd(x.i) <= soon)
+  const days = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : null;
+  const late = n => `Overdue by ${-n} day${n === -1 ? '' : 's'}`;
+  const dueSoon = open.filter(x => itemEnd(x.i) <= soon)
     .sort((a, b) => itemEnd(a.i).localeCompare(itemEnd(b.i)) || a.i.name.localeCompare(b.i.name))
-    .map(x => ({ ...x, why: `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days((toT(itemEnd(x.i)) - toT(asAt)) / DAY)}` }));
+    .map(x => { const n = (toT(itemEnd(x.i)) - toT(asAt)) / DAY; return { ...x, why: n < 0 ? late(n) : `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days(n)}` }; });
   return { asAt, since, ahead, soon, all, sections: [
     { title: `Activities to complete and milestones due in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: dueSoon },
     { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },

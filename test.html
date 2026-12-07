@@ -96,9 +96,9 @@ f.onload = async () => {
         { id: 'z6', type: 'activity', name: 'Done soon', start: day(-3), end: day(3), status: 'complete', deps: [] });
       swap(edge);
       const s1 = w.reportData().sections[0];
-      ok(s1.rows.map(x => x.i.id).join() === 'z1,z4,a1,z2', 'report: due items are in date order, from today to day 14 inclusive; overdue, complete and day 15 are left out');
-      ok(s1.rows.map(x => x.why).join('|') === 'Due today|Ends tomorrow|Ends in 10 days|Due in 14 days', 'report: each row says when it is due');
-      ok(w.reportData().sections[1].rows.some(x => x.i.id === 'z5'), 'report: the overdue activity is under Needs attention instead');
+      ok(s1.rows.map(x => x.i.id).join() === 'z5,z1,z4,a1,z2', 'report: items are in date order: overdue first, then today to day 14 inclusive; complete items and day 15 are left out');
+      ok(s1.rows.map(x => x.why).join('|') === 'Overdue by 1 day|Due today|Ends tomorrow|Ends in 10 days|Due in 14 days', 'report: each row says when it is due, or how overdue it is');
+      ok(w.reportData().sections[1].rows.some(x => x.i.id === 'z5'), 'report: the overdue activity is under Needs attention too');
       w.document.querySelector('#view [data-v=report]').click();
       ok(/<th>When<\/th>/.test($('#rBody').innerHTML) && /Activities to complete and milestones due in the next 2 weeks/.test($('#rBody').textContent), 'report: the section is shown with a When column');
       w.document.querySelector('#view [data-v=plan]').click();
