@@ -61,8 +61,8 @@ Programme  (one per file)
 - Choose an *As at* date, a look-ahead period of 4, 6, 8 or 12 weeks, and a *Last report* date.
 - Headline figures: overall % complete (weighted by duration) and a count of items at each status.
 - Sections:
-  - *Needs attention*, with the reason for each item;
   - *Activities to complete and milestones due in the next 2 weeks*: open activities that end, and open milestones that fall, from the *As at* date to 14 days after it, in date order, with a *When* column ("Ends tomorrow", "Due in 9 days"). It ignores the look-ahead setting. Anything already past its date is under *Needs attention* instead;
+  - *Needs attention*, with the reason for each item;
   - *Milestones due*;
   - *Activities starting*;
   - *Completed since last report*.

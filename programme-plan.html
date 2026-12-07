@@ -973,8 +973,8 @@ function reportData() {
     .sort((a, b) => itemEnd(a.i).localeCompare(itemEnd(b.i)) || a.i.name.localeCompare(b.i.name))
     .map(x => ({ ...x, why: `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days((toT(itemEnd(x.i)) - toT(asAt)) / DAY)}` }));
   return { asAt, since, ahead, soon, all, sections: [
-    { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
     { title: `Activities to complete and milestones due in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: dueSoon },
+    { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
     { title: `Milestones due by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'milestone' && x.i.start >= asAt && x.i.start <= ahead) },
     { title: `Activities starting by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'activity' && x.i.start >= asAt && x.i.start <= ahead) },
     // shortcut: no completion date is recorded, so "completed since" means marked complete with an end date on/after the last report; upgrade with change history.

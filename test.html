@@ -77,10 +77,10 @@ f.onload = async () => {
 
     // reportData: the highlight report, using the seeded plan
     const rows = n => w.reportData().sections[n].rows.map(x => x.i.id);
-    const a2 = w.reportData().sections[0].rows.find(x => x.i.id === 'a2');
+    const a2 = w.reportData().sections[1].rows.find(x => x.i.id === 'a2');
     ok(a2 && /Should have started/.test(a2.why) && /predecessor/.test(a2.why), 'report: A2 needs attention (late start, before its predecessor ends)');
-    ok(!rows(0).includes('a1'), 'report: A1 (on track) does not need attention');
-    const soon = w.reportData().sections[1];
+    ok(!rows(1).includes('a1'), 'report: A1 (on track) does not need attention');
+    const soon = w.reportData().sections[0];
     ok(/next 2 weeks/.test(soon.title) && soon.whyLabel === 'When', 'report: there is a section for the next 2 weeks');
     ok(soon.rows.map(x => x.i.id).join() === 'a1' && soon.rows[0].why === 'Ends in 10 days', 'report: A1 ends in 10 days, so it is due; A2 (20 days), M1 (30 days) and complete C1 are not');
     {
@@ -95,10 +95,10 @@ f.onload = async () => {
         { id: 'z5', type: 'activity', name: 'Overdue', start: day(-30), end: day(-1), deps: [] },
         { id: 'z6', type: 'activity', name: 'Done soon', start: day(-3), end: day(3), status: 'complete', deps: [] });
       swap(edge);
-      const s1 = w.reportData().sections[1];
+      const s1 = w.reportData().sections[0];
       ok(s1.rows.map(x => x.i.id).join() === 'z1,z4,a1,z2', 'report: due items are in date order, from today to day 14 inclusive; overdue, complete and day 15 are left out');
       ok(s1.rows.map(x => x.why).join('|') === 'Due today|Ends tomorrow|Ends in 10 days|Due in 14 days', 'report: each row says when it is due');
-      ok(w.reportData().sections[0].rows.some(x => x.i.id === 'z5'), 'report: the overdue activity is under Needs attention instead');
+      ok(w.reportData().sections[1].rows.some(x => x.i.id === 'z5'), 'report: the overdue activity is under Needs attention instead');
       w.document.querySelector('#view [data-v=report]').click();
       ok(/<th>When<\/th>/.test($('#rBody').innerHTML) && /Activities to complete and milestones due in the next 2 weeks/.test($('#rBody').textContent), 'report: the section is shown with a When column');
       w.document.querySelector('#view [data-v=plan]').click();
