@@ -300,7 +300,9 @@ f.onload = async () => {
       w.backupWrite({ snooze: Date.now() + 20 * DAY });
       ok(!w.backupDue(Date.now() + 15 * DAY) && w.backupDue(Date.now() + 21 * DAY), 'Remind me later holds it back for a while');
       w.backupWrite({ snooze: 0 });
+      ok(w.unexported() && !w.document.getElementById('unexported').hidden, 'icon shows when plan changed since export');
       w.noteExport();
+      ok(!w.unexported() && w.document.getElementById('unexported').hidden, 'icon hides after export');
       ok(!w.backupDue(Date.now() + 15 * DAY), 'exporting clears the reminder until the plan changes again');
       await new Promise(r => setTimeout(r, 5));   // a change in the same millisecond as the export would not count as later
       w.save();

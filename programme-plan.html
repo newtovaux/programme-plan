@@ -118,7 +118,10 @@ The backup reminder dates are kept in the browser's storage, not in the plan or 
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
-#progName{font:600 20px/1.2 inherit;border:1px solid transparent;border-radius:6px;padding:4px 6px;background:none;color:inherit;min-width:200px;flex:1}
+#progName{font:600 20px/1.2 inherit;border:1px solid transparent;border-radius:6px;padding:4px 6px;background:none;color:inherit;min-width:200px;field-sizing:content}
+.legend{margin-left:auto}
+#unexported{display:inline-flex;cursor:help;color:#d97706}
+#unexported[hidden]{display:none}
 #progName:hover,#progName:focus{border-color:var(--line);outline:none}
 .toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 button,select,input,textarea{font:inherit;color:inherit}
@@ -244,6 +247,7 @@ body.reporting .planonly{display:none}
 <body>
 <header>
   <input id="progName" aria-label="Programme name">
+  <span id="unexported" role="img" aria-label="Changed since last JSON export" title="Changed since last JSON export" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 3h13l3 3v15H4z"/><path d="M8 3v6h8V3M7 21v-7h10v7"/></svg></span>
   <div class="legend" id="legend"></div>
   <div class="toolbar">
     <div class="seg" id="view">
@@ -489,7 +493,9 @@ function backupDue(now = Date.now()) {
   if (!state.workstreams.some(w => w.items.length)) return false;
   return now - (exported || first) >= BACKUP_DAYS * DAY;
 }
+function unexported() { const b = backupInfo(); return (+b.changed || 0) > (+b.exported || 0); }
 function checkBackup() {
+  $('#unexported').hidden = !unexported();
   const due = backupDue();
   $('#backupNote').hidden = !due;
   if (!due) return;
