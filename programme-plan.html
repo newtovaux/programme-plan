@@ -973,8 +973,13 @@ function reportData() {
   const dueSoon = open.filter(x => itemEnd(x.i) <= soon)
     .sort((a, b) => itemEnd(a.i).localeCompare(itemEnd(b.i)) || a.i.name.localeCompare(b.i.name))
     .map(x => { const n = (toT(itemEnd(x.i)) - toT(asAt)) / DAY; return { ...x, why: n < 0 ? late(n) : `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days(n)}` }; });
+  // Open activities that start in the same two weeks, plus ones that should already have started but haven't (not started, start date passed).
+  const startSoon = open.filter(x => x.i.type === 'activity' && (x.i.start >= asAt ? x.i.start <= soon : st(x.i) === STATUS.notstarted))
+    .sort((a, b) => a.i.start.localeCompare(b.i.start) || a.i.name.localeCompare(b.i.name))
+    .map(x => { const n = (toT(x.i.start) - toT(asAt)) / DAY; return { ...x, why: n < 0 ? `Late to start by ${-n} day${n === -1 ? '' : 's'}` : `Starts ${days(n)}` }; });
   return { asAt, since, ahead, soon, all, sections: [
     { title: `Activities to complete and milestones due in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: dueSoon },
+    { title: `Activities to start in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: startSoon },
     { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
     { title: `Milestones due by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'milestone' && x.i.start >= asAt && x.i.start <= ahead) },
     { title: `Activities starting by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'activity' && x.i.start >= asAt && x.i.start <= ahead) },

@@ -62,6 +62,7 @@ Programme  (one per file)
 - Headline figures: overall % complete (weighted by duration) and a count of items at each status.
 - Sections:
   - *Activities to complete and milestones due in the next 2 weeks*: open activities that end, and open milestones that fall, on or before 14 days after the *As at* date, in date order, with a *When* column ("Overdue by 3 days", "Ends tomorrow", "Due in 9 days"). Items already past their date are included, first. It ignores the look-ahead setting;
+  - *Activities to start in the next 2 weeks*: open activities starting from the *As at* date to 14 days after it, in start order, plus any not-started activity whose start date has passed ("Late to start by 5 days"). Activities already under way are not listed. It also ignores the look-ahead setting, so it overlaps *Activities starting* below when that is 2 weeks or more;
   - *Needs attention*, with the reason for each item;
   - *Milestones due*;
   - *Activities starting*;
