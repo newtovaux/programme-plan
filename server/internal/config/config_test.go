@@ -76,8 +76,8 @@ func TestCORSOrigins(t *testing.T) {
 	if err == nil {
 		t.Fatal("a trailing slash is a path and should be refused")
 	}
-	c, err = Load(env(with("null, http://localhost:8000 ,https://other.example.com")))
-	if err != nil || strings.Join(c.CORSOrigins, "|") != "null|http://localhost:8000|https://other.example.com" {
+	c, err = Load(env(with("null, file://, http://localhost:8000 ,https://other.example.com")))
+	if err != nil || strings.Join(c.CORSOrigins, "|") != "null|file://|http://localhost:8000|https://other.example.com" {
 		t.Fatalf("%v %v", c.CORSOrigins, err)
 	}
 	if c, _ := Load(env(base)); len(c.CORSOrigins) != 0 {

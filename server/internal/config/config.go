@@ -15,7 +15,7 @@ type Config struct {
 	ListenAddr   string
 	DBPath       string
 	AppOrigin    string   // scheme://host[:port], no trailing slash
-	CORSOrigins  []string // other origins allowed to call the API with a bearer token; "null" means pages opened from a file
+	CORSOrigins  []string // other origins allowed to call the API with a bearer token; "null" and "file://" mean pages opened from a file
 	RPID         string
 	RPName       string
 	MaxBlobBytes int64
@@ -67,13 +67,13 @@ func Load(getenv func(string) string) (Config, error) {
 		if o = strings.TrimSpace(o); o == "" {
 			continue
 		}
-		if o == "null" {
+		if o == "null" || o == "file://" { // what browsers send as Origin for a page opened from a file
 			c.CORSOrigins = append(c.CORSOrigins, o)
 			continue
 		}
 		u, err := url.Parse(o)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(u.Host, "*?") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-			bad("CORS_ORIGINS entry %q must be null or scheme://host[:port] (no wildcards, no path)", o)
+			bad("CORS_ORIGINS entry %q must be null, file:// or scheme://host[:port] (no wildcards, no path)", o)
 			continue
 		}
 		c.CORSOrigins = append(c.CORSOrigins, u.Scheme+"://"+u.Host)

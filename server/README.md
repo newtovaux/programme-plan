@@ -36,9 +36,31 @@ The database lives in the `planserver-data` volume, mounted at `/data`. The cont
 
 ### Configuration
 
-Set these in the compose file's `environment:` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
+Set these in the compose file's `environment:` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `CORS_ORIGINS` [empty], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
 
 The session cookie is named `__Host-session` and is `Secure`, so browsers only send it over HTTPS (or from `localhost`).
+
+## Let the webapp use it (API tokens and CORS)
+
+The webapp's **File → Server…** takes the server's address and an API token. A token lets a page that is not on the server's own origin (such as `programme-plan.html` opened from disk) call the API without a cookie. Cookie sessions are unchanged.
+
+1. Create a token for a user. It is shown once, stored only as a hash, and can expire:
+
+   ```sh
+   docker compose exec planserver /planserver token create --email you@example.com --name laptop --days 90
+   docker compose exec planserver /planserver token list --email you@example.com
+   docker compose exec planserver /planserver token revoke --id <id>
+   ```
+
+2. Tell the server which pages may call it from a browser, in the compose file's `CORS_ORIGINS` (comma separated, no wildcards):
+
+   ```sh
+   CORS_ORIGINS=null,file:// APP_ORIGIN=https://plan.example.com docker compose up -d
+   ```
+
+   `null` allows a webapp opened from a file (some browsers send `file://` instead: list both, `null,file://`). Add `https://other.example.com` for a hosted copy. Leave it empty to allow only the same origin. CORS never allows cookies cross-origin, so those calls need a token.
+
+A token acts as its user: it can read and save that user's plans, and nothing else. Treat it like a password. A page served over https can't call a plain http server, so put the API behind https.
 
 ## Develop
 
