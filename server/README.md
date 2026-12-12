@@ -36,6 +36,33 @@ Other commands: `user reset --email E` prints a one-time reset link, `user delet
 
 The database lives in the `planserver-data` volume, mounted at `/data`. The container runs as a non-root user with a read-only filesystem and no capabilities. Back the volume up before upgrading.
 
+### Logs
+
+From this directory:
+
+```sh
+docker compose logs planserver              # everything so far
+docker compose logs -f planserver           # follow live (Ctrl+C to stop)
+docker compose logs --tail 50 planserver    # the last 50 lines
+docker compose logs --since 10m planserver  # the last 10 minutes
+```
+
+Without Compose, use `docker logs -f <container>` (find the name with `docker ps`).
+
+There is one JSON line per request, plus startup and shutdown lines:
+
+```json
+{"time":"…","level":"INFO","msg":"request","method":"PUT","path":"/api/plans/abc…","status":409,"bytes":174,"ms":0,"ip":"172.18.0.1","user":"…"}
+```
+
+- `status` is the HTTP status, `path` the endpoint, `user` the signed-in user's id (empty if not signed in) and `ip` the caller's address.
+- A preflight `OPTIONS` with status 405 usually means the page's origin is not in `CORS_ORIGINS`. A 401 on `/api/me` means a bad, revoked or expired token.
+- `"level":"ERROR"` lines are server-side problems. Their details are logged here and never sent to the client.
+- Passwords, tokens, cookies, plan contents and query strings are never logged.
+- To see only failing requests: `docker compose logs --no-log-prefix planserver | jq -c 'select(.status >= 400)'`.
+
+Docker keeps the logs until the container is removed (`docker compose down`). They are not in the database volume.
+
 ### Configuration
 
 Set these in `.env` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `CORS_ORIGINS` [empty], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `HOST_PORT` [8090] picks the published port. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
