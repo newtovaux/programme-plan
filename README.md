@@ -163,9 +163,23 @@ The plan is saved automatically in the browser's local storage. Keep in mind:
 
 Paste the result into **Add from JSON…**.
 
+## Saving to a server (optional)
+
+The app works fine on its own. If you run a Programme Plan server (see [`server/`](server/README.md)), **File → Server…** can also keep a copy of the plan there and save to it automatically.
+
+- **Connect:** enter the server's address (a URL such as `https://plan.example.com`, or an IP such as `192.168.1.20:8090`) and a token. The token comes from whoever runs the server (`planserver token create`). The app checks them before saving anything.
+- **Choose a plan:** create a new server plan from the current one (the default), or pick an existing plan, which replaces the plan in this browser.
+- **Autosave:** a few seconds after you stop editing, the plan is saved to the server as a new version. A cloud icon next to the programme name shows the state: saved, saving, unreachable, or a problem that needs you. Hover over it for details, or click it to open the dialog.
+- **The browser copy is always kept.** Every change is written to local storage first, then sent. If the server is offline, changes wait and are sent when it is back.
+- **If the server has a newer version** than the one this browser last saved (someone else saved, or you used another browser), autosave stops and a banner asks: **Keep mine** saves yours on top as a new version, **Load the server's version** replaces the plan here. Nothing is overwritten without your choice.
+- **Disconnect** in the same dialog stops sending. The plan stays on the server and in this browser.
+- The address, token and last saved version are kept in this browser, apart from the plan. They are not in exports, and saving to the server does not count as an export for the backup reminder or the unsaved-changes icon. The token is stored unencrypted, like the plan, so only connect on a computer you trust.
+- The server must allow your page: set its `CORS_ORIGINS` to `null,file://` if you open the file from disk, or to the page's address if it is hosted. A page served over https can't use a plain http server.
+- Renaming the programme is saved in the plan, but the server's plan name stays as it was at creation.
+
 ## Limitations
 
-- One programme per file, saved in one browser. There is no shared editing, so pass Export JSON files around instead.
+- One programme per file, saved in one browser, optionally also to a server. There is no live shared editing: if two people save, the second is asked what to do (see above), or pass Export JSON files around.
 - Dependencies only warn. Moving an activity, by dragging or in its form, doesn't move the items that depend on it.
 - *Completed since last report* is approximate. The app doesn't record when something was marked complete, so it uses the item's end date.
 - There is no baseline, slippage tracking or change history yet.
@@ -178,7 +192,8 @@ Paste the result into **Add from JSON…**.
 - **Data:** one `state` object, saved to `localStorage` under the key `programme-plan-v1:<file path>`. Its shape is the same as Export JSON (format B in the top-of-file comment).
 - **Validation:** `checkPlan()` checks every imported value, tags included, that ends up in the page or in date calculations. It also checks that ids are unique and that dependencies have no loops. Imported files are treated as untrusted. Both **Import JSON** and `mergeSnippet()` (Add from JSON) run it before anything is saved.
 - **Drawing:** `render()` builds the timeline and `drawDeps()` draws the arrows as SVG over it. `renderReport()` builds the report.
-- **Tests:** `test.html` loads the app in an iframe and checks `checkPlan`, `mergeSnippet`, `reportData`, tags, templates, the backup reminder, the warning shown when saving fails, and plan recovery. Run it from this folder:
+- **Server sync:** `serverConnect()`, `syncNow()` and friends. The link lives under `programme-plan-server-v1:<file path>`, never in `state`. `test.html` replaces `fetch` with a fake server to test it.
+- **Tests:** `test.html` loads the app in an iframe and checks `checkPlan`, `mergeSnippet`, `reportData`, tags, templates, the backup reminder, server sync, the warning shown when saving fails, and plan recovery. Run it from this folder:
 
   ```sh
   google-chrome --headless=new --allow-file-access-from-files --user-data-dir="$(mktemp -d)" \

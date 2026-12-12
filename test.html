@@ -447,6 +447,219 @@ f.onload = async () => {
     w.confirm = () => true; $('#form [data-del]').click();
     ok(/No templates/.test($('#form').textContent), 'deleting the last template shows the empty message');
     dlg.close();
+
+    // Server sync: connect, autosave, offline, conflicts. The server is faked by replacing fetch in the page.
+    {
+      const SK = 'programme-plan-server-v1:' + location.pathname.replace(/test\.html$/, 'programme-plan.html');
+      const rec = () => JSON.parse(localStorage.getItem(SK));
+      const until = async (cond, what) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise(r => setTimeout(r, 0)); if (!cond()) throw new Error('timed out waiting for ' + what); };
+      const rejects = async (promise, re, msg) => { try { await promise; ok(false, msg + ' (did not throw)'); } catch (e) { ok(re.test(e.message), `${msg}: ${e.message}`); } };
+      const planBlob = name => ({ name, zoom: 'month', workstreams: [] });
+      const stamp = '2027-01-02T03:04:05Z';
+
+      const fake = {
+        token: 'pp_good', offline: false, calls: [],
+        plans: { P2: { id: 'P2', name: 'Shared by Bob', role: 'edit', version: 7, blob: planBlob('From Bob'), updated_by: 'Bob', updated_at: stamp },
+                 P3: { id: 'P3', name: 'Read only', role: 'view', version: 1, blob: planBlob('Viewer'), updated_by: 'Bob', updated_at: stamp },
+                 P4: { id: 'P4', name: 'Damaged', role: 'edit', version: 1, blob: { workstreams: 'nope' }, updated_by: 'Bob', updated_at: stamp } },
+        reply(status, body, headers = {}) { return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } }); },
+        fetch: async (url, init = {}) => {
+          const u = new URL(url), path = u.pathname, method = init.method || 'GET', headers = init.headers || {};
+          fake.calls.push({ method, path, headers, body: init.body === undefined ? undefined : JSON.parse(init.body), credentials: init.credentials });
+          if (fake.offline || u.host !== 'srv.test:8090') throw new TypeError('Failed to fetch');
+          if (headers.Authorization !== 'Bearer ' + fake.token) return fake.reply(401, { error: { code: 'invalid_token', message: 'bad token' } });
+          if (path === '/api/me') return fake.reply(200, { email: 'ann@example.com', display_name: 'Ann <i>x</i>' });
+          if (path === '/api/plans' && method === 'GET') return fake.reply(200, { plans: Object.values(fake.plans).map(({ blob, ...m }) => ({ ...m, owner_name: 'Bob' })) });
+          if (path === '/api/plans' && method === 'POST') {
+            const b = JSON.parse(init.body);
+            fake.plans.P1 = { id: 'P1', name: b.name, role: 'owner', version: 1, blob: b.blob, updated_by: 'Ann', updated_at: stamp };
+            return fake.reply(201, { id: 'P1', name: b.name, version: 1 }, { ETag: '"1"' });
+          }
+          const p = fake.plans[path.split('/')[3]];
+          if (!p) return fake.reply(404, { error: { code: 'not_found', message: 'no such plan' } });
+          if (method === 'GET') return fake.reply(200, { ...p });
+          if (method === 'PUT') {
+            if (headers['If-Match'] !== `"${p.version}"`) return fake.reply(409, { error: { code: 'version_conflict', message: 'stale', current_version: p.version, saved_by: p.updated_by, saved_at: p.updated_at } });
+            p.version++; p.blob = JSON.parse(init.body).blob; p.updated_by = 'Ann';
+            return fake.reply(200, { id: p.id, version: p.version }, { ETag: `"${p.version}"` });
+          }
+          return fake.reply(405, { error: { code: 'method_not_allowed', message: 'no' } });
+        },
+      };
+      w.fetch = fake.fetch;
+      const puts = () => fake.calls.filter(c => c.method === 'PUT');
+      const rename = n => { $('#progName').value = n; $('#progName').dispatchEvent(new w.Event('change')); };
+      const banner = () => !$('#syncNote').hidden;
+      const localName = () => JSON.parse(localStorage.getItem(KEY)).name;
+      w.confirm = () => true;
+
+      // Addresses and tokens
+      for (const [input, want] of [['192.168.1.20:8090', 'http://192.168.1.20:8090'], ['localhost:8090', 'http://localhost:8090'], ['plan.example.com', 'https://plan.example.com'],
+        ['https://plan.example.com/', 'https://plan.example.com'], ['https://plan.example.com/api', 'https://plan.example.com'], ['https://x.example.com/planapi/', 'https://x.example.com/planapi'],
+        ['HTTP://Plan.Example.com:81', 'http://plan.example.com:81'], ['  http://10.0.0.5:8090  ', 'http://10.0.0.5:8090'], ['[::1]:8090', 'http://[::1]:8090']])
+        ok(w.serverBase(input) === want, `server address "${input}" becomes ${want}`);
+      for (const bad of ['', '   ', 'ftp://x.example.com', 'http://u:p@x.example.com', 'http://'])
+        throws(() => w.serverBase(bad), /address|valid|username/, `server address "${bad}" is refused`);
+      throws(() => w.serverToken('has space'), /characters/, 'a token with a space is refused');
+      throws(() => w.serverToken(''), /Enter the token/, 'an empty token is refused');
+
+      // Failing to connect saves nothing and says why
+      await rejects(w.serverConnect('srv.test:8090', 'pp_bad'), /rejected that token/, 'a rejected token is reported');
+      fake.offline = true;
+      await rejects(w.serverConnect('http://srv.test:8090', 'pp_good'), /Could not reach http:\/\/srv\.test:8090.*CORS_ORIGINS/, 'an unreachable server is reported with the CORS hint');
+      fake.offline = false;
+      await rejects(w.serverConnect('http://elsewhere.test', 'pp_good'), /Could not reach/, 'a wrong address is reported');
+      ok(localStorage.getItem(SK) === null && $('#sync').hidden, 'nothing is saved and no icon shows while connecting fails');
+
+      // The dialog: connect, choose, link
+      $('#serverBtn').click();
+      ok(dlg.open && $('#form').url && $('#form').token && $('#form').token.type === 'password', 'File → Server opens a dialog asking for the address and a hidden token');
+      $('#form').url.value = 'http://srv.test:8090'; $('#form').token.value = 'pp_wrong';
+      $('#form').requestSubmit();
+      await until(() => /rejected that token/.test($('#form .err').textContent), 'the error');
+      ok(dlg.open && localStorage.getItem(SK) === null, 'a wrong token shows the error in the dialog and saves nothing');
+      $('#form').token.value = 'pp_good';
+      $('#form').requestSubmit();
+      await until(() => $('#form').pick, 'the plan choice');
+      const radios = [...$('#form').querySelectorAll('input[name=pick]')];
+      ok(!$('#form h2 i') && /Ann <i>x<\/i>/.test($('#form h2').textContent), 'the server\'s display name is shown as text, not parsed as HTML');
+      ok(radios.length === 4 && radios[0].checked && radios[0].value === '' && radios.find(r => r.value === 'P3').disabled && !radios.find(r => r.value === 'P2').disabled,
+        'the dialog offers a new plan (default) and the existing ones, with a read-only plan disabled');
+      const planBefore = JSON.parse(localStorage.getItem(KEY));
+      $('#form').requestSubmit();
+      await until(() => localStorage.getItem(SK), 'the link');
+      const post = fake.calls.find(c => c.method === 'POST' && c.path === '/api/plans');
+      ok(post && post.headers.Authorization === 'Bearer pp_good' && post.headers['Content-Type'] === 'application/json' && post.credentials === 'omit', 'the plan is uploaded with the bearer token, as JSON, without cookies');
+      ok(JSON.stringify(post.body.blob) === JSON.stringify(planBefore) && post.body.name === planBefore.name, 'the upload is the current plan, named after the programme');
+      ok(rec().planId === 'P1' && rec().version === 1 && rec().dirty === false && rec().url === 'http://srv.test:8090' && rec().token === 'pp_good', 'the address, token and version are remembered');
+      ok(!$('#sync').hidden && $('#sync').dataset.state === 'saved', 'the header shows the saved icon');
+      dlg.close();
+
+      // The token and address live outside the plan
+      ok(!localStorage.getItem(KEY).includes('pp_good') && !localStorage.getItem(KEY).includes('srv.test'), 'the saved plan does not hold the token or address');
+
+      // Autosave
+      fake.calls.length = 0;
+      rename('Renamed');
+      ok(localName() === 'Renamed', 'the browser copy is saved first');
+      ok(rec().dirty === true && puts().length === 0, 'a change waits for the quiet period before it is sent');
+      const backupBefore = JSON.stringify(w.backupInfo());
+      await w.syncNow();
+      ok(puts().length === 1 && puts()[0].path === '/api/plans/P1' && puts()[0].headers['If-Match'] === '"1"' && puts()[0].body.blob.name === 'Renamed' && puts()[0].body.note === 'Autosave', 'autosave sends the plan with If-Match for the version it last saw');
+      ok(rec().version === 2 && rec().dirty === false && $('#sync').dataset.state === 'saved', 'the new version is remembered');
+      ok(JSON.stringify(w.backupInfo()) === backupBefore, 'saving to the server does not count as an export');
+      await w.syncNow();
+      ok(puts().length === 1, 'nothing is sent when nothing changed');
+
+      // Offline: the browser keeps everything, and it is sent when the server is back
+      fake.offline = true;
+      rename('Edited offline');
+      await w.syncNow();
+      ok(localName() === 'Edited offline', 'an offline server loses nothing in the browser');
+      ok(rec().dirty === true && $('#sync').dataset.state === 'offline' && !banner(), 'offline: the change is still waiting, the icon says offline and there is no alarm banner');
+      fake.offline = false;
+      await w.syncNow();
+      ok(rec().dirty === false && rec().version === 3 && fake.plans.P1.blob.name === 'Edited offline' && $('#sync').dataset.state === 'saved', 'when the server is back the waiting change is sent');
+
+      // Someone else saved: autosave stops and asks
+      Object.assign(fake.plans.P1, { version: 4, updated_by: 'Bob', updated_at: '2027-03-04T05:06:07Z', blob: planBlob('Bob edit') });
+      rename('Mine');
+      await w.syncNow();
+      ok($('#sync').dataset.state === 'conflict' && banner() && /version 4/.test($('#syncMsg').textContent) && /by Bob/.test($('#syncMsg').textContent) && !$('#syncKeep').hidden && !$('#syncLoad').hidden, 'a conflict pauses autosave and asks, naming the version and who saved it');
+      ok(rec().dirty === true && localName() === 'Mine' && fake.plans.P1.blob.name === 'Bob edit', 'nothing is overwritten on either side');
+      fake.calls.length = 0;
+      rename('Mine again');
+      await w.syncNow();
+      ok(puts().length === 0, 'autosave stays paused while the conflict is open');
+      await w.syncKeepMine();
+      ok(puts().length === 1 && puts()[0].headers['If-Match'] === '"4"' && fake.plans.P1.version === 5 && fake.plans.P1.blob.name === 'Mine again' && !banner() && rec().version === 5 && !rec().dirty, 'Keep mine saves on top of the server\'s version as a new version');
+
+      Object.assign(fake.plans.P1, { version: 6, blob: planBlob('Server copy') });
+      rename('Local change');
+      await w.syncNow();
+      ok(banner(), 'a second conflict is caught');
+      fake.calls.length = 0;
+      await w.syncLoadServer();
+      ok(localName() === 'Server copy' && rec().version === 6 && !rec().dirty && !banner() && puts().length === 0, 'Load the server\'s version replaces the plan here and does not send it back');
+
+      Object.assign(fake.plans.P1, { version: 7, blob: { workstreams: 'nope' } });
+      rename('Another');
+      await w.syncNow();
+      await w.syncLoadServer();
+      ok(localName() === 'Another' && /not a valid plan/.test($('#syncMsg').textContent), 'a damaged server copy is refused by the same checks as an import');
+      Object.assign(fake.plans.P1, { version: 7, blob: planBlob('Fixed') });
+      await w.syncLoadServer();
+      ok(localName() === 'Fixed' && !banner(), 'a good server copy then loads');
+
+      // A token that stops working
+      fake.token = 'pp_rotated';
+      rename('After rotation');
+      await w.syncNow();
+      ok($('#sync').dataset.state === 'auth' && /rejected the saved token/.test($('#syncMsg').textContent) && localName() === 'After rotation', 'a rejected token pauses autosave and keeps the change');
+      $('#sync').click();
+      ok(dlg.open && $('#form').token && /Saving to/.test($('#form').textContent), 'the icon opens the dialog');
+      $('#form').token.value = 'pp_stale';
+      $('#form [data-tok]').click();
+      await until(() => /rejected that token/.test($('#form .err').textContent), 'the token check');
+      ok(rec().token === 'pp_good', 'a bad replacement token is not saved');
+      $('#form').token.value = 'pp_rotated';
+      $('#form [data-tok]').click();
+      await until(() => rec().token === 'pp_rotated' && !banner() && rec().dirty === false, 'the new token to resume autosave');
+      ok(fake.plans.P1.blob.name === 'After rotation', 'a replaced token resumes autosave and sends the waiting change');
+      dlg.close();
+
+      // Start-up check: the server moved on while this browser was closed
+      fake.plans.P1.version = 20;
+      await w.syncKick();
+      ok(banner() && /version 20/.test($('#syncMsg').textContent) && $('#sync').dataset.state === 'conflict', 'a newer server version is noticed without any edit');
+      await w.syncKeepMine();
+      ok(!banner() && fake.plans.P1.version === 21, 'Keep mine after a start-up check saves a new version on top');
+
+      // Disconnect
+      $('#sync').click();
+      w.confirm = () => false;
+      $('#form [data-off]').click();
+      ok(dlg.open && localStorage.getItem(SK) !== null, 'Stop saving does nothing when declined');
+      w.confirm = () => true;
+      $('#form [data-off]').click();
+      ok(!dlg.open && localStorage.getItem(SK) === null && $('#sync').hidden && !banner(), 'Stop saving forgets the server and hides the icon');
+      fake.calls.length = 0;
+      rename('After disconnect');
+      await w.syncNow();
+      ok(fake.calls.length === 0 && localName() === 'After disconnect', 'after disconnecting, changes stay in the browser only');
+
+      // Link to an existing plan
+      $('#serverBtn').click();
+      $('#form').url.value = 'http://srv.test:8090'; $('#form').token.value = 'pp_rotated';
+      $('#form').requestSubmit();
+      await until(() => $('#form').pick, 'the plan choice');
+      fake.calls.length = 0;
+      w.confirm = () => false;
+      $('#form').pick.value = 'P2';
+      $('#form').requestSubmit();
+      await until(() => fake.calls.some(c => c.path === '/api/plans/P2'), 'the fetch');
+      await until(() => !$('#form button.primary').disabled, 'the declined request to finish');
+      ok(localStorage.getItem(SK) === null && localName() === 'After disconnect', 'declining the replacement changes nothing');
+      w.confirm = () => true;
+      $('#form').requestSubmit();
+      await until(() => localStorage.getItem(SK), 'the link');
+      ok(localName() === 'From Bob' && rec().planId === 'P2' && rec().version === 7 && rec().dirty === false, 'choosing an existing plan replaces the browser copy and links to it');
+      ok(puts().length === 0, 'adopting the server\'s plan does not send it back');
+      dlg.close();
+
+      // A damaged plan on the server is refused when chosen
+      $('#sync').click(); $('#form [data-off]').click();
+      $('#serverBtn').click();
+      $('#form').url.value = 'http://srv.test:8090'; $('#form').token.value = 'pp_rotated';
+      $('#form').requestSubmit();
+      await until(() => $('#form').pick, 'the plan choice');
+      $('#form').pick.value = 'P4';
+      $('#form').requestSubmit();
+      await until(() => /not a valid plan/.test($('#form .err').textContent), 'the refusal');
+      ok(localStorage.getItem(SK) === null && localName() === 'From Bob', 'a damaged server plan is refused and nothing changes');
+      dlg.close();
+      w.fetch = () => Promise.reject(new TypeError('no network in the other tests'));
+    }
   } catch (e) { ok(false, 'test crashed: ' + e.stack); }
   out.textContent += fails ? `${fails} FAILED\n` : 'ALL PASS\n';
 };
