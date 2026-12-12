@@ -1263,7 +1263,7 @@ function loadServer() {
   try {
     const r = JSON.parse(localStorage.getItem(SERVER_KEY));
     if (r && typeof r.url === 'string' && typeof r.token === 'string' && typeof r.planId === 'string' && Number.isInteger(r.version) && r.version > 0)
-      return { url: r.url, token: r.token, planId: r.planId, planName: String(r.planName ?? ''), version: r.version, dirty: !!r.dirty };
+      return { url: r.url, token: r.token, planId: r.planId, planName: String(r.planName ?? ''), syncedName: typeof r.syncedName === 'string' ? r.syncedName : null, version: r.version, dirty: !!r.dirty };
   } catch {}
   return null;
 }
@@ -1340,7 +1340,7 @@ async function serverLinkNew(conf) {
   try { r = await serverCall(conf, 'POST', '/api/plans', JSON.stringify({ name: state.name || 'Programme', blob: state, note: 'Uploaded from the browser' })); }
   catch (e) { throw new Error(e.offline ? unreachableHelp(conf) : e.message); }
   if (r.status !== 201 || typeof r.data?.id !== 'string' || !Number.isInteger(r.data.version)) throw new Error('The server did not store the plan: ' + serverMsg(r));
-  setLink({ ...conf, planId: r.data.id, planName: String(r.data.name ?? ''), version: r.data.version, dirty: false });
+  setLink({ ...conf, planId: r.data.id, planName: String(r.data.name ?? ''), syncedName: curName(), version: r.data.version, dirty: false });
 }
 // Fetch a plan from the server, check it like any imported file, and return it without changing anything.
 async function serverFetchPlan(conf, id) {
@@ -1352,7 +1352,7 @@ async function serverFetchPlan(conf, id) {
 }
 // Replace the plan in this browser with one from the server and link to it.
 function adoptServerPlan(conf, d) {
-  setLink({ ...conf, planId: d.id, planName: String(d.name ?? ''), version: d.version, dirty: false });
+  setLink({ ...conf, planId: d.id, planName: String(d.name ?? ''), syncedName: String(d.blob.name ?? ''), version: d.version, dirty: false });   // the server's plan name is left alone until the programme is renamed here
   state = withTemplates(d.blob);
   sync.mute = true;   // it came from the server, so it is not sent back
   try { save(); } finally { sync.mute = false; }
@@ -1371,36 +1371,62 @@ function setSync(status) { sync.status = status; updateSyncUi(); }
 function block(kind, info) { sync.blocked = kind; sync.info = info || null; setSync(kind); }
 function retryLater() { clearTimeout(sync.timer); sync.retry = Math.min(sync.retry + 1, SYNC_RETRY.length); sync.timer = setTimeout(syncKick, SYNC_RETRY[sync.retry - 1] * 1000); }
 
-// Send the plan if it has changed since the last save. One request at a time; edits made meanwhile go in the next.
+// The programme name here, and whether it has changed since the server's plan name was last set from it.
+// (The name inside the plan is saved with the plan itself; the server also keeps a name of its own, for its plan list.)
+const curName = () => String(state.name ?? '');
+const nameDiffers = () => !!srv && srv.syncedName !== null && curName() !== '' && curName() !== srv.syncedName;
+
+// Send the plan if it has changed since the last save, then the new programme name if it was renamed.
+// One request at a time; edits made meanwhile go in the next round.
 async function syncNow() {
   clearTimeout(sync.timer);
-  if (!srv || sync.busy || sync.blocked || !srv.dirty) return;
+  if (!srv || sync.busy || sync.blocked || !(srv.dirty || nameDiffers())) return;
   sync.busy = true; setSync('saving');
   const seq = sync.seq;
   try {
-    const r = await serverCall(srv, 'PUT', '/api/plans/' + encodeURIComponent(srv.planId), `{"blob":${JSON.stringify(state)},"note":"Autosave"}`, { 'If-Match': `"${srv.version}"` });
-    if (r.ok && Number.isInteger(r.data?.version)) {
-      srv.version = r.data.version;
-      if (sync.seq === seq) srv.dirty = false;
-      persistServer();
-      sync.retry = 0; sync.savedAt = Date.now();
-      setSync('saved');
-    } else if (r.status === 409) {
-      const e = r.data?.error || {};
-      block('conflict', { current: e.current_version, by: e.saved_by, at: e.saved_at });
-    } else if (r.status === 401) block('auth');
-    else if (r.status === 404) block('missing');
-    else if (r.status === 403) block('readonly');
-    else if (r.status === 413 || r.status === 422) block('rejected', { message: serverMsg(r) });
-    else { setSync('offline'); retryLater(); }   // 5xx, 429
+    let saved = true;
+    if (srv.dirty) {
+      const r = await serverCall(srv, 'PUT', '/api/plans/' + encodeURIComponent(srv.planId), `{"blob":${JSON.stringify(state)},"note":"Autosave"}`, { 'If-Match': `"${srv.version}"` });
+      if (r.ok && Number.isInteger(r.data?.version)) {
+        srv.version = r.data.version;
+        if (sync.seq === seq) srv.dirty = false;
+        persistServer();
+      } else {
+        saved = false;
+        if (r.status === 409) {
+          const e = r.data?.error || {};
+          block('conflict', { current: e.current_version, by: e.saved_by, at: e.saved_at });
+        } else if (!blockFor(r)) throw new Error('server');   // 5xx, 429
+      }
+    }
+    if (saved && nameDiffers()) saved = await syncName();
+    if (saved) { sync.retry = 0; sync.savedAt = Date.now(); setSync('saved'); }
   } catch { setSync('offline'); retryLater(); }
   finally { sync.busy = false; }
-  if (srv?.dirty && !sync.blocked && sync.status === 'saved') sync.timer = setTimeout(syncNow, 500);   // edited while saving
+  if (srv && (srv.dirty || nameDiffers()) && !sync.blocked && sync.status === 'saved') sync.timer = setTimeout(syncNow, 500);   // edited while saving
+}
+// Rename the plan on the server to match the programme name. Resolves true when done (or when the server won't take the name).
+async function syncName() {
+  const name = curName();
+  const r = await serverCall(srv, 'PATCH', '/api/plans/' + encodeURIComponent(srv.planId), JSON.stringify({ name }));
+  if (r.ok) { srv.syncedName = name; srv.planName = String(r.data?.name ?? name); persistServer(); return true; }
+  if (r.status === 422) { srv.syncedName = name; persistServer(); return true; }   // a name the server refuses must not hold up saving the plan
+  if (blockFor(r)) return false;
+  throw new Error('server');
+}
+// Pause autosave for a reply that needs the user; returns false for anything else.
+function blockFor(r) {
+  if (r.status === 401) block('auth');
+  else if (r.status === 404) block('missing');
+  else if (r.status === 403) block('readonly');
+  else if (r.status === 413 || r.status === 422) block('rejected', { message: serverMsg(r) });
+  else return false;
+  return true;
 }
 // On start, and when the browser comes back online: send what is waiting, or check the server has not moved on.
 function syncKick() {
   if (!srv || sync.busy || sync.blocked) return;
-  if (srv.dirty) return syncNow();
+  if (srv.dirty || nameDiffers()) return syncNow();
   return syncCheck();
 }
 async function syncCheck() {

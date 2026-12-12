@@ -478,6 +478,12 @@ f.onload = async () => {
           const p = fake.plans[path.split('/')[3]];
           if (!p) return fake.reply(404, { error: { code: 'not_found', message: 'no such plan' } });
           if (method === 'GET') return fake.reply(200, { ...p });
+          if (method === 'PATCH') {
+            const n = JSON.parse(init.body).name;
+            if (typeof n !== 'string' || !n || n.length > 200) return fake.reply(422, { error: { code: 'invalid_name', message: 'bad name' } });
+            p.name = n;
+            return fake.reply(200, { id: p.id, name: p.name, version: p.version });
+          }
           if (method === 'PUT') {
             if (headers['If-Match'] !== `"${p.version}"`) return fake.reply(409, { error: { code: 'version_conflict', message: 'stale', current_version: p.version, saved_by: p.updated_by, saved_at: p.updated_at } });
             p.version++; p.blob = JSON.parse(init.body).blob; p.updated_by = 'Ann';
@@ -488,6 +494,7 @@ f.onload = async () => {
       };
       w.fetch = fake.fetch;
       const puts = () => fake.calls.filter(c => c.method === 'PUT');
+      const patches = () => fake.calls.filter(c => c.method === 'PATCH');
       const rename = n => { $('#progName').value = n; $('#progName').dispatchEvent(new w.Event('change')); };
       const banner = () => !$('#syncNote').hidden;
       const localName = () => JSON.parse(localStorage.getItem(KEY)).name;
@@ -551,6 +558,7 @@ f.onload = async () => {
       await w.syncNow();
       ok(puts().length === 1, 'nothing is sent when nothing changed');
 
+
       // Offline: the browser keeps everything, and it is sent when the server is back
       fake.offline = true;
       rename('Edited offline');
@@ -604,7 +612,7 @@ f.onload = async () => {
       ok(rec().token === 'pp_good', 'a bad replacement token is not saved');
       $('#form').token.value = 'pp_rotated';
       $('#form [data-tok]').click();
-      await until(() => rec().token === 'pp_rotated' && !banner() && rec().dirty === false, 'the new token to resume autosave');
+      await until(() => rec().token === 'pp_rotated' && !banner() && rec().dirty === false && rec().syncedName === 'After rotation', 'the new token to resume autosave');
       ok(fake.plans.P1.blob.name === 'After rotation', 'a replaced token resumes autosave and sends the waiting change');
       dlg.close();
 
@@ -614,6 +622,39 @@ f.onload = async () => {
       ok(banner() && /version 20/.test($('#syncMsg').textContent) && $('#sync').dataset.state === 'conflict', 'a newer server version is noticed without any edit');
       await w.syncKeepMine();
       ok(!banner() && fake.plans.P1.version === 21, 'Keep mine after a start-up check saves a new version on top');
+
+      // Renaming the programme renames the plan on the server, after the plan itself is saved
+      fake.calls.length = 0;
+      w.save();
+      await w.syncNow();
+      ok(puts().length === 1 && patches().length === 0, 'saving without renaming sends no rename');
+      fake.calls.length = 0;
+      rename('Renamed again');
+      await w.syncNow();
+      ok(fake.calls.map(c => c.method).join() === 'PUT,PATCH' && patches()[0].path === '/api/plans/P1' && patches()[0].body.name === 'Renamed again' && patches()[0].headers.Authorization === 'Bearer pp_rotated', 'a rename sends the plan, then the new name');
+      ok(fake.plans.P1.name === 'Renamed again' && rec().planName === 'Renamed again' && rec().syncedName === 'Renamed again' && $('#sync').dataset.state === 'saved', 'the server plan is renamed and the new name is remembered');
+      fake.calls.length = 0;
+      await w.syncNow();
+      ok(fake.calls.length === 0, 'the rename is not sent twice');
+      fake.calls.length = 0;
+      rename('  Padded name  ');
+      await w.syncNow();
+      ok(patches()[0].body.name === 'Padded name', 'the name is sent as the app keeps it, trimmed');
+      rename('N'.repeat(201));
+      await w.syncNow();
+      ok(fake.plans.P1.name === 'Padded name' && rec().dirty === false && rec().syncedName === 'N'.repeat(201) && !banner() && $('#sync').dataset.state === 'saved', 'a name the server refuses does not stop the plan from saving, and is not retried');
+      fake.calls.length = 0;
+      await w.syncNow();
+      ok(fake.calls.length === 0, 'a refused name is not sent again');
+
+      // No rename is sent while autosave is paused by a conflict
+      Object.assign(fake.plans.P1, { version: rec().version + 1, blob: planBlob('Elsewhere') });
+      fake.calls.length = 0;
+      rename('Renamed during a conflict');
+      await w.syncNow();
+      ok(banner() && patches().length === 0 && fake.plans.P1.name !== 'Renamed during a conflict', 'a rename waits while a conflict is open');
+      await w.syncKeepMine();
+      ok(!banner() && patches().length === 1 && fake.plans.P1.name === 'Renamed during a conflict', 'it is sent once Keep mine resumes saving');
 
       // Disconnect
       $('#sync').click();
@@ -645,6 +686,12 @@ f.onload = async () => {
       await until(() => localStorage.getItem(SK), 'the link');
       ok(localName() === 'From Bob' && rec().planId === 'P2' && rec().version === 7 && rec().dirty === false, 'choosing an existing plan replaces the browser copy and links to it');
       ok(puts().length === 0, 'adopting the server\'s plan does not send it back');
+      fake.calls.length = 0;
+      await w.syncNow();
+      ok(fake.calls.length === 0 && fake.plans.P2.name === 'Shared by Bob', 'adopting a plan does not rename it on the server to the name inside the plan');
+      rename('Renamed after adopting');
+      await w.syncNow();
+      ok(patches().length === 1 && fake.plans.P2.name === 'Renamed after adopting', 'renaming the programme afterwards does');
       dlg.close();
 
       // A damaged plan on the server is refused when chosen
@@ -656,7 +703,7 @@ f.onload = async () => {
       $('#form').pick.value = 'P4';
       $('#form').requestSubmit();
       await until(() => /not a valid plan/.test($('#form .err').textContent), 'the refusal');
-      ok(localStorage.getItem(SK) === null && localName() === 'From Bob', 'a damaged server plan is refused and nothing changes');
+      ok(localStorage.getItem(SK) === null && localName() === 'Renamed after adopting', 'a damaged server plan is refused and nothing changes');
       dlg.close();
       w.fetch = () => Promise.reject(new TypeError('no network in the other tests'));
     }

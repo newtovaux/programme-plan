@@ -175,7 +175,7 @@ The app works fine on its own. If you run a Programme Plan server (see [`server/
 - **Disconnect** in the same dialog stops sending. The plan stays on the server and in this browser.
 - The address, token and last saved version are kept in this browser, apart from the plan. They are not in exports, and saving to the server does not count as an export for the backup reminder or the unsaved-changes icon. The token is stored unencrypted, like the plan, so only connect on a computer you trust.
 - The server must allow your page: set its `CORS_ORIGINS` to `null,file://` if you open the file from disk, or to the page's address if it is hosted. A page served over https can't use a plain http server.
-- Renaming the programme is saved in the plan, but the server's plan name stays as it was at creation.
+- **Renaming the programme** renames the plan on the server too, right after the plan is saved. When you pick an existing plan, the server keeps its own name until you rename the programme here.
 
 ## Limitations
 
