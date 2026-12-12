@@ -4,7 +4,7 @@ A planning tool that runs from one HTML file. The README covers features and use
 
 ## Rules
 
-- Keep it in one file. `programme-plan.html` holds the HTML, the CSS and plain JavaScript. Add no dependencies, no framework and no build step. It must work offline from `file://`.
+- Keep it in one file. `programme-plan.html` holds the HTML, the CSS and plain JavaScript. Add no dependencies, no framework and no build step. It must work offline from `file://`. This rule is for the app only: `server/` is a separate Go module (the optional storage API) with its own `go.mod`, dependencies and `Makefile`, and its own rules in `server/README.md`. Don't change the app to depend on it.
 - Functions that `test.html` calls (`checkPlan`, `mergeSnippet`, `reportData`, `save`, `orphans`, `recover`, `searchItems`) must be `function` declarations. A `const` or `let` doesn't appear on `window`, so the test can't reach it.
 - Treat imported JSON as untrusted. All checks of it go through `checkPlan()`, which Import JSON and Add from JSON both call. Put new checks there, not in a single caller.
 - The comment at the top of `programme-plan.html` specifies the JSON formats for outside agents. Update it whenever the shape of the data changes.
