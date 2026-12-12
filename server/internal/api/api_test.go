@@ -653,3 +653,183 @@ func TestClientIP(t *testing.T) {
 		t.Errorf("unparseable XFF: %s", got)
 	}
 }
+
+// ---- API tokens and CORS ----
+
+func (e *env) token(email string) string {
+	e.t.Helper()
+	_, tok, err := e.st.CreateAPIToken(context.Background(), e.users[email].ID, "test", 0)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tok
+}
+
+func bearer(tok string) opt { return hdr("Authorization", "Bearer "+tok) }
+
+func TestBearerTokenAuth(t *testing.T) {
+	e := newEnv(t)
+	e.user("ann@example.com", pw)
+	tok := e.token("ann@example.com")
+
+	// No cookie, and no Origin header at all (a client that is not a same-origin page): works.
+	if w := e.do("GET", "/api/me", nil, bearer(tok)); w.Code != 200 || w.json()["email"] != "ann@example.com" {
+		t.Fatalf("me: %d %s", w.Code, w.Body)
+	}
+	noOrigin := []opt{bearer(tok), delHdr("Origin")}
+	w := e.do("POST", "/api/plans", map[string]any{"name": "Via token", "blob": map[string]any{"a": 1}}, noOrigin...)
+	if w.Code != 201 {
+		t.Fatalf("create with a token and no Origin: %d %s", w.Code, w.Body)
+	}
+	id := w.json()["id"].(string)
+	// A foreign Origin is fine too: the browser's CORS check, not this header, decides who may read the reply.
+	if w := e.do("PUT", "/api/plans/"+id, map[string]any{"blob": map[string]any{"a": 2}}, bearer(tok), hdr("Origin", "null"), hdr("If-Match", `"1"`)); w.Code != 200 {
+		t.Errorf("save with a token from a file page: %d %s", w.Code, w.Body)
+	}
+	// ...but the JSON content type is still required.
+	if w := e.do("POST", "/api/plans", `{}`, bearer(tok), hdr("Content-Type", "text/plain")); w.Code != 415 {
+		t.Errorf("text/plain with a token: %d", w.Code)
+	}
+	// Optimistic locking applies to tokens as it does to sessions.
+	if w := e.do("PUT", "/api/plans/"+id, map[string]any{"blob": map[string]any{}}, bearer(tok), hdr("If-Match", `"1"`)); w.Code != 409 {
+		t.Errorf("stale save with a token: %d", w.Code)
+	}
+}
+
+func TestBearerTokenRefusals(t *testing.T) {
+	e := newEnv(t)
+	ann := e.user("ann@example.com", pw)
+	e.user("bob@example.com", pw)
+	tok := e.token("ann@example.com")
+	cookie := e.login("bob@example.com", pw)
+
+	revokedID, revoked, _ := e.st.CreateAPIToken(context.Background(), ann.ID, "old", 0)
+	e.st.RevokeAPIToken(context.Background(), revokedID)
+	_, expiring, _ := e.st.CreateAPIToken(context.Background(), ann.ID, "short", time.Hour)
+	e.clk.Add(2 * time.Hour)
+
+	tests := []struct {
+		name string
+		opts []opt
+	}{
+		{"garbage token", []opt{hdr("Authorization", "Bearer pp_nonsense")}},
+		{"empty bearer", []opt{hdr("Authorization", "Bearer ")}},
+		{"revoked token", []opt{bearer(revoked)}},
+		{"expired token", []opt{bearer(expiring)}},
+		{"wrong scheme", []opt{hdr("Authorization", "Basic YTpi")}},
+		{"a session cookie value used as a token", []opt{bearer(cookie.Value)}},
+		// A bad token must not fall back to a valid cookie: that would let a cookie ride on a request
+		// whose Origin check was skipped because it carried an Authorization header.
+		{"bad token with a good cookie", []opt{hdr("Authorization", "Bearer pp_nonsense"), session(cookie)}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := e.do("GET", "/api/me", nil, tc.opts...); w.Code != 401 {
+				t.Errorf("%d %s", w.Code, w.Body)
+			}
+		})
+	}
+	_ = tok
+	// A valid token wins over a cookie: the request acts as the token's user.
+	if w := e.do("GET", "/api/me", nil, bearer(tok), session(cookie)); w.json()["email"] != "ann@example.com" {
+		t.Errorf("token and cookie together: %s", w.Body)
+	}
+}
+
+func TestBearerDoesNotExemptTheAuthEndpoints(t *testing.T) {
+	e := newEnv(t)
+	e.user("ann@example.com", pw)
+	tok := e.token("ann@example.com")
+	// Login and logout stay cookie-only: a bearer header does not switch off their Origin check.
+	w := e.do("POST", "/api/auth/login", map[string]string{"email": "ann@example.com", "password": pw}, bearer(tok), hdr("Origin", "https://evil.example.com"))
+	if w.Code != 403 || w.errCode() != "bad_origin" {
+		t.Errorf("login with a bearer header and a foreign Origin: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("POST", "/api/auth/logout", nil, bearer(tok), hdr("Origin", "https://evil.example.com")); w.Code != 403 {
+		t.Errorf("logout: %d", w.Code)
+	}
+	// And a bearer token with no cookie cannot log anything out or mint a session.
+	if w := e.do("POST", "/api/auth/logout", nil, bearer(tok)); w.cookie() != nil && w.cookie().MaxAge > 0 {
+		t.Error("logout issued a cookie")
+	}
+}
+
+func TestTokenSeesOnlyItsOwnUsersPlans(t *testing.T) {
+	e := newEnv(t)
+	e.user("ann@example.com", pw)
+	e.user("bob@example.com", pw)
+	at, bt := e.token("ann@example.com"), e.token("bob@example.com")
+	id := e.do("POST", "/api/plans", map[string]any{"name": "Ann's", "blob": map[string]any{}}, bearer(at)).json()["id"].(string)
+	if w := e.do("GET", "/api/plans/"+id, nil, bearer(bt)); w.Code != 404 {
+		t.Errorf("another user's token read the plan: %d", w.Code)
+	}
+	if l := e.do("GET", "/api/plans", nil, bearer(bt)); len(l.json()["plans"].([]any)) != 0 {
+		t.Errorf("%s", l.Body)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.CORSOrigins = []string{"null", "http://localhost:8000"} })
+	e.user("ann@example.com", pw)
+	tok := e.token("ann@example.com")
+
+	preflight := func(origin string) resp {
+		return e.do("OPTIONS", "/api/plans/abc", nil, hdr("Origin", origin), hdr("Access-Control-Request-Method", "PUT"),
+			hdr("Access-Control-Request-Headers", "authorization,content-type,if-match"))
+	}
+	for _, origin := range []string{"null", "http://localhost:8000"} {
+		w := preflight(origin)
+		h := w.Header()
+		if w.Code != 204 || h.Get("Access-Control-Allow-Origin") != origin ||
+			!strings.Contains(h.Get("Access-Control-Allow-Headers"), "If-Match") || !strings.Contains(h.Get("Access-Control-Allow-Headers"), "Authorization") ||
+			!strings.Contains(h.Get("Access-Control-Allow-Methods"), "PUT") || h.Get("Access-Control-Max-Age") == "" {
+			t.Errorf("preflight from %s: %d %v", origin, w.Code, h)
+		}
+		if h.Get("Access-Control-Allow-Credentials") != "" {
+			t.Error("credentials are allowed cross-origin: cookies could ride along")
+		}
+	}
+	for _, origin := range []string{"https://evil.example.com", "http://localhost:8001", "https://plan.example.com"} {
+		if w := preflight(origin); w.Header().Get("Access-Control-Allow-Origin") != "" || w.Code == 204 {
+			t.Errorf("preflight from %s was allowed: %d %v", origin, w.Code, w.Header())
+		}
+	}
+	// A real request from an allowed origin gets the headers and can read ETag.
+	w := e.do("GET", "/api/me", nil, bearer(tok), hdr("Origin", "null"))
+	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "null" || !strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "ETag") || !strings.Contains(w.Header().Get("Vary"), "Origin") {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+	// Errors carry them too, or the page could not read a 401 or 409.
+	if w := e.do("GET", "/api/me", nil, hdr("Origin", "null")); w.Code != 401 || w.Header().Get("Access-Control-Allow-Origin") != "null" {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+	// A disallowed origin gets no CORS headers, even with a valid token (the browser then blocks the read).
+	if w := e.do("GET", "/api/me", nil, bearer(tok), hdr("Origin", "https://evil.example.com")); w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("CORS header sent to a disallowed origin")
+	}
+}
+
+func TestCORSOffByDefault(t *testing.T) {
+	e := newEnv(t)
+	w := e.do("OPTIONS", "/api/me", nil, hdr("Origin", "null"), hdr("Access-Control-Request-Method", "GET"))
+	if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Code == 204 {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+}
+
+func TestViaTokenIsReported(t *testing.T) {
+	e := newEnv(t)
+	e.user("ann@example.com", pw)
+	tok := e.token("ann@example.com")
+	cookie := e.login("ann@example.com", pw)
+	var got []bool
+	h := middleware.Auth(e.st, e.srv.Log)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = append(got, middleware.ViaToken(r.Context())) }))
+	for _, mk := range []func(*http.Request){func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }, func(r *http.Request) { r.AddCookie(cookie) }} {
+		r := httptest.NewRequest("GET", "/", nil)
+		mk(r)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	if len(got) != 2 || !got[0] || got[1] {
+		t.Errorf("ViaToken = %v, want [true false]", got)
+	}
+}

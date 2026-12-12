@@ -326,3 +326,90 @@ func TestResetToken(t *testing.T) {
 		t.Error("raw reset token stored")
 	}
 }
+
+func TestAPITokens(t *testing.T) {
+	ctx := context.Background()
+	s, c := newStore(t)
+	u := mkUser(t, s, "a@example.com")
+	other := mkUser(t, s, "b@example.com")
+
+	id, tok, err := s.CreateAPIToken(ctx, u.ID, "laptop", 0)
+	if err != nil || !strings.HasPrefix(tok, "pp_") || len(tok) != 46 || id == "" {
+		t.Fatalf("%q %q %v", id, tok, err)
+	}
+	var n int
+	s.db.R.QueryRow(`SELECT count(*) FROM api_tokens WHERE token_hash = CAST(? AS BLOB)`, tok).Scan(&n)
+	if n != 0 {
+		t.Error("the raw token is stored")
+	}
+	got, err := s.LookupAPIToken(ctx, tok)
+	if err != nil || got.ID != u.ID {
+		t.Fatalf("lookup: %+v %v", got, err)
+	}
+	for name, bad := range map[string]string{"unknown": "pp_" + strings.Repeat("A", 43), "no prefix": strings.TrimPrefix(tok, "pp_"), "empty": "", "prefix only": "pp_"} {
+		if _, err := s.LookupAPIToken(ctx, bad); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// A token never works for another user's data: it resolves to its own user only.
+	if got, _ := s.LookupAPIToken(ctx, tok); got.ID == other.ID {
+		t.Error("token resolved to the wrong user")
+	}
+
+	// last_used_at is set, and throttled.
+	list, _ := s.ListAPITokens(ctx, u.ID)
+	if len(list) != 1 || list[0].Name != "laptop" || list[0].LastUsedAt.IsZero() || list[0].Revoked || !list[0].ExpiresAt.IsZero() {
+		t.Errorf("%+v", list)
+	}
+	first := list[0].LastUsedAt
+	c.Add(10 * time.Second)
+	s.LookupAPIToken(ctx, tok)
+	if l, _ := s.ListAPITokens(ctx, u.ID); !l[0].LastUsedAt.Equal(first) {
+		t.Error("last_used_at written again inside the throttle window")
+	}
+
+	// Revocation.
+	if err := s.RevokeAPIToken(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeAPIToken(ctx, id); err != nil {
+		t.Errorf("revoking twice: %v", err)
+	}
+	if err := s.RevokeAPIToken(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("revoking a missing token: %v", err)
+	}
+	if _, err := s.LookupAPIToken(ctx, tok); !errors.Is(err, ErrNotFound) {
+		t.Error("a revoked token still works")
+	}
+	if l, _ := s.ListAPITokens(ctx, u.ID); !l[0].Revoked {
+		t.Error("list does not show it revoked")
+	}
+}
+
+func TestAPITokenExpiry(t *testing.T) {
+	ctx := context.Background()
+	s, c := newStore(t)
+	u := mkUser(t, s, "a@example.com")
+	_, tok, _ := s.CreateAPIToken(ctx, u.ID, "short", 48*time.Hour)
+	c.Add(47 * time.Hour)
+	if _, err := s.LookupAPIToken(ctx, tok); err != nil {
+		t.Errorf("before expiry: %v", err)
+	}
+	c.Add(2 * time.Hour)
+	if _, err := s.LookupAPIToken(ctx, tok); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after expiry: %v", err)
+	}
+}
+
+func TestDeletingAUserDeletesTheirTokens(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	u := mkUser(t, s, "a@example.com")
+	_, tok, _ := s.CreateAPIToken(ctx, u.ID, "x", 0)
+	if err := s.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupAPIToken(ctx, tok); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+}

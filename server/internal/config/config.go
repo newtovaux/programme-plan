@@ -14,7 +14,8 @@ import (
 type Config struct {
 	ListenAddr   string
 	DBPath       string
-	AppOrigin    string // scheme://host[:port], no trailing slash
+	AppOrigin    string   // scheme://host[:port], no trailing slash
+	CORSOrigins  []string // other origins allowed to call the API with a bearer token; "null" means pages opened from a file
 	RPID         string
 	RPName       string
 	MaxBlobBytes int64
@@ -60,6 +61,22 @@ func Load(getenv func(string) string) (Config, error) {
 			c.AppOrigin = u.Scheme + "://" + u.Host
 			c.RPID = str("RP_ID", u.Hostname())
 		}
+	}
+
+	for _, o := range strings.Split(getenv("CORS_ORIGINS"), ",") {
+		if o = strings.TrimSpace(o); o == "" {
+			continue
+		}
+		if o == "null" {
+			c.CORSOrigins = append(c.CORSOrigins, o)
+			continue
+		}
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(u.Host, "*?") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			bad("CORS_ORIGINS entry %q must be null or scheme://host[:port] (no wildcards, no path)", o)
+			continue
+		}
+		c.CORSOrigins = append(c.CORSOrigins, u.Scheme+"://"+u.Host)
 	}
 
 	c.MaxBlobBytes = 5 << 20

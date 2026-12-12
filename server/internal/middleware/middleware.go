@@ -76,6 +76,7 @@ const (
 	keyInfo ctxKey = iota
 	keyUser
 	keySession
+	keyViaToken
 )
 
 // Recover turns a panic into a 500 without leaking details; the stack goes to the log only.
@@ -140,6 +141,11 @@ func ClientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
+func isBearer(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	return len(h) > 7 && strings.EqualFold(h[:7], "Bearer ")
+}
+
 // CSRF requires, on every request that is not GET, HEAD or OPTIONS, an Origin equal to appOrigin and a JSON
 // Content-Type. A cross-site form or fetch cannot send both (the Content-Type would need a CORS preflight,
 // which this server never grants).
@@ -149,7 +155,10 @@ func CSRF(appOrigin string) func(http.Handler) http.Handler {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
 			default:
-				if r.Header.Get("Origin") != appOrigin {
+				// A request carrying a bearer token is not ambient-credential (cookie) traffic, so it cannot be
+				// forged cross-site: the browser will not add the header on its own. The auth endpoints stay
+				// cookie-only and keep the check.
+				if !(isBearer(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/")) && r.Header.Get("Origin") != appOrigin {
 					WriteError(w, http.StatusForbidden, "bad_origin", "the Origin header does not match this app")
 					return
 				}
@@ -167,31 +176,54 @@ func CSRF(appOrigin string) func(http.Handler) http.Handler {
 // SessionCookie is the session cookie's name. The __Host- prefix makes browsers insist on Secure, Path=/ and no Domain.
 const SessionCookie = "__Host-session"
 
-type SessionLookup interface {
+// Credentials resolves cookie sessions and API tokens to users.
+type Credentials interface {
 	LookupSession(ctx context.Context, token string) (store.User, store.Session, error)
+	LookupAPIToken(ctx context.Context, token string) (store.User, error)
 }
 
-// Auth requires a valid session cookie and puts the user in the request context.
-func Auth(sessions SessionLookup, log *slog.Logger) func(http.Handler) http.Handler {
+// Auth requires a signed-in user. An Authorization: Bearer API token is used if one is sent (and then the
+// cookie is ignored, even when the token is bad); otherwise the session cookie.
+func Auth(creds Credentials, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c, err := r.Cookie(SessionCookie)
-			if err != nil || c.Value == "" {
-				WriteError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
-				return
+			var (
+				u        store.User
+				sess     store.Session
+				viaToken bool
+				err      error
+			)
+			if h := r.Header.Get("Authorization"); h != "" {
+				if !isBearer(r) {
+					WriteError(w, http.StatusUnauthorized, "invalid_token", "send Authorization: Bearer <token>")
+					return
+				}
+				viaToken = true
+				u, err = creds.LookupAPIToken(r.Context(), strings.TrimSpace(h[7:]))
+			} else {
+				c, cerr := r.Cookie(SessionCookie)
+				if cerr != nil || c.Value == "" {
+					WriteError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
+					return
+				}
+				u, sess, err = creds.LookupSession(r.Context(), c.Value)
 			}
-			u, sess, err := sessions.LookupSession(r.Context(), c.Value)
 			if err != nil {
 				if !errors.Is(err, store.ErrNotFound) {
-					log.Error("session lookup", "err", err)
+					log.Error("credential lookup", "err", err)
 					WriteError(w, http.StatusInternalServerError, "internal", "something went wrong")
 					return
 				}
-				WriteError(w, http.StatusUnauthorized, "unauthenticated", "your session has ended, sign in again")
+				if viaToken {
+					WriteError(w, http.StatusUnauthorized, "invalid_token", "that token is not valid: it may have been revoked or have expired")
+				} else {
+					WriteError(w, http.StatusUnauthorized, "unauthenticated", "your session has ended, sign in again")
+				}
 				return
 			}
 			ctx := context.WithValue(r.Context(), keyUser, u)
 			ctx = context.WithValue(ctx, keySession, sess)
+			ctx = context.WithValue(ctx, keyViaToken, viaToken)
 			if info, ok := r.Context().Value(keyInfo).(*reqInfo); ok {
 				info.userID = u.ID
 			}
@@ -200,6 +232,10 @@ func Auth(sessions SessionLookup, log *slog.Logger) func(http.Handler) http.Hand
 	}
 }
 
+// ViaToken reports whether the request was authenticated with an API token rather than a browser session.
+// Account-security endpoints (passwords, passkeys) must require a session and refuse tokens.
+func ViaToken(ctx context.Context) bool { v, _ := ctx.Value(keyViaToken).(bool); return v }
+
 // UserFrom returns the signed-in user; only valid behind Auth.
 func UserFrom(ctx context.Context) store.User { u, _ := ctx.Value(keyUser).(store.User); return u }
 
@@ -207,4 +243,36 @@ func UserFrom(ctx context.Context) store.User { u, _ := ctx.Value(keyUser).(stor
 func SessionFrom(ctx context.Context) store.Session {
 	s, _ := ctx.Value(keySession).(store.Session)
 	return s
+}
+
+// CORS lets the listed origins call the API from a browser. It never sends Access-Control-Allow-Credentials,
+// so cookies are never attached to cross-origin calls: those must use a bearer token. Use "null" to allow pages
+// opened from a file (their Origin is the string "null"). With no origins listed it does nothing.
+func CORS(allowed []string) func(http.Handler) http.Handler {
+	set := map[string]bool{}
+	for _, o := range allowed {
+		set[o] = true
+	}
+	return func(next http.Handler) http.Handler {
+		if len(set) == 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Add("Vary", "Origin")
+			if origin := r.Header.Get("Origin"); origin != "" && set[origin] {
+				h.Set("Access-Control-Allow-Origin", origin)
+				h.Set("Access-Control-Expose-Headers", "ETag, Location, Retry-After")
+				if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+					h.Add("Vary", "Access-Control-Request-Method")
+					h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+					h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match")
+					h.Set("Access-Control-Max-Age", "600")
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

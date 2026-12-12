@@ -61,3 +61,31 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestCORSOrigins(t *testing.T) {
+	base := map[string]string{"APP_ORIGIN": "https://plan.example.com"}
+	with := func(v string) map[string]string {
+		m := map[string]string{"CORS_ORIGINS": v}
+		for k, x := range base {
+			m[k] = x
+		}
+		return m
+	}
+	c, err := Load(env(with(" null, http://localhost:8000/ ,https://Other.example.com ")))
+	_ = c
+	if err == nil {
+		t.Fatal("a trailing slash is a path and should be refused")
+	}
+	c, err = Load(env(with("null, http://localhost:8000 ,https://other.example.com")))
+	if err != nil || strings.Join(c.CORSOrigins, "|") != "null|http://localhost:8000|https://other.example.com" {
+		t.Fatalf("%v %v", c.CORSOrigins, err)
+	}
+	if c, _ := Load(env(base)); len(c.CORSOrigins) != 0 {
+		t.Error("CORS is on by default")
+	}
+	for _, bad := range []string{"*", "https://*.example.com", "ftp://x.example.com", "plan.example.com", "https://x.example.com/path", "https://u:p@x.example.com"} {
+		if _, err := Load(env(with(bad))); err == nil || !strings.Contains(err.Error(), "CORS_ORIGINS") {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+}

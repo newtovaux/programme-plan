@@ -128,3 +128,57 @@ func TestBadConfigFailsFast(t *testing.T) {
 		t.Error("unknown command accepted")
 	}
 }
+
+func TestTokenCommands(t *testing.T) {
+	setup(t)
+	capture(t, func() error { return run([]string{"user", "create", "--email", "ann@example.com", "--name", "Ann"}) })
+
+	out, _, err := capture(t, func() error {
+		return run([]string{"token", "create", "--email", "ann@example.com", "--name", "laptop", "--days", "30"})
+	})
+	if err != nil || !strings.Contains(out, "pp_") {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	var tok, id string
+	for _, f := range strings.Fields(out) {
+		if strings.HasPrefix(f, "pp_") {
+			tok = f
+		}
+	}
+	id = strings.Fields(out)[1]
+	ctx := context.Background()
+	_, d, st, _ := openStore(ctx)
+	if u, err := st.LookupAPIToken(ctx, tok); err != nil || u.Email != "ann@example.com" {
+		t.Errorf("the printed token does not work: %v", err)
+	}
+	d.Close()
+
+	out, _, err = capture(t, func() error { return run([]string{"token", "list", "--email", "ann@example.com"}) })
+	if err != nil || !strings.Contains(out, id) || !strings.Contains(out, "laptop") || !strings.Contains(out, "active") || strings.Contains(out, tok) {
+		t.Errorf("list: %v\n%s", err, out)
+	}
+	if _, _, err := capture(t, func() error { return run([]string{"token", "revoke", "--id", id}) }); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ = capture(t, func() error { return run([]string{"token", "list", "--email", "ann@example.com"}) })
+	if !strings.Contains(out, "revoked") {
+		t.Errorf("list after revoke:\n%s", out)
+	}
+	_, d, st, _ = openStore(ctx)
+	if _, err := st.LookupAPIToken(ctx, tok); err == nil {
+		t.Error("a revoked token still works")
+	}
+	d.Close()
+
+	for name, args := range map[string][]string{
+		"no name":      {"token", "create", "--email", "ann@example.com"},
+		"unknown user": {"token", "create", "--email", "ghost@example.com", "--name", "x"},
+		"bad days":     {"token", "create", "--email", "ann@example.com", "--name", "x", "--days", "-1"},
+		"revoke none":  {"token", "revoke", "--id", "nope"},
+		"no sub":       {"token"},
+	} {
+		if _, _, err := capture(t, func() error { return run(args) }); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}

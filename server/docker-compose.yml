@@ -7,6 +7,9 @@ services:
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN to the public address, e.g. https://plan.example.com}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      # Other origins allowed to call the API from a browser with an API token, comma separated.
+      # Use "null" for a webapp opened from a file. Empty: same-origin only.
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
       # Published on the host's loopback only; the reverse proxy forwards /api/* and /healthz here.
       - "127.0.0.1:${HOST_PORT:-8090}:8080"

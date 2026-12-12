@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	return middleware.Chain(mux,
 		middleware.SecurityHeaders,
 		middleware.Logger(s.Log, s.Cfg.TrustProxy),
+		middleware.CORS(s.Cfg.CORSOrigins),
 		middleware.Recover(s.Log),
 		middleware.CSRF(s.Cfg.AppOrigin),
 	)

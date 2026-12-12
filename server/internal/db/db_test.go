@@ -43,9 +43,11 @@ func TestPragmasAndMigrate(t *testing.T) {
 			t.Errorf("read conn PRAGMA %s = %v, want %v", c.pragma, got, c.want)
 		}
 	}
+	// Every embedded migration is recorded exactly once, however many times Migrate runs.
+	entries, _ := migrationFS.ReadDir("migrations")
 	var n int
-	if err := d.R.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("schema_migrations rows = %d, err %v", n, err)
+	if err := d.R.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(entries) || n < 2 {
+		t.Errorf("schema_migrations rows = %d (want %d), err %v", n, len(entries), err)
 	}
 }
 
