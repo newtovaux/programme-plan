@@ -413,3 +413,46 @@ func TestDeletingAUserDeletesTheirTokens(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestRenamePlan(t *testing.T) {
+	ctx := context.Background()
+	s, c := newStore(t)
+	ann, bob, eve := mkUser(t, s, "ann@example.com"), mkUser(t, s, "bob@example.com"), mkUser(t, s, "eve@example.com")
+	p, _ := s.CreatePlan(ctx, ann.ID, "Old", []byte(`{"a":1}`), "")
+	viewer := mkUser(t, s, "viewer@example.com")
+	s.SetAccess(ctx, p.ID, bob.ID, RoleEdit)
+	s.SetAccess(ctx, p.ID, viewer.ID, RoleView)
+
+	c.Add(time.Minute)
+	got, err := s.RenamePlan(ctx, p.ID, ann.ID, "Owner's name")
+	if err != nil || got.Name != "Owner's name" || got.Version != 1 || !got.UpdatedAt.Equal(p.UpdatedAt) {
+		t.Fatalf("owner: %+v %v", got, err)
+	}
+	if got, err := s.RenamePlan(ctx, p.ID, bob.ID, "Editor's name"); err != nil || got.Name != "Editor's name" || got.Role != RoleEdit {
+		t.Errorf("editor: %+v %v", got, err)
+	}
+	if _, err := s.RenamePlan(ctx, p.ID, viewer.ID, "Viewer's name"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("viewer: %v", err)
+	}
+	if _, err := s.RenamePlan(ctx, p.ID, eve.ID, "Stranger's name"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("stranger: %v", err)
+	}
+	if _, err := s.RenamePlan(ctx, "missing", ann.ID, "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing plan: %v", err)
+	}
+	// Refused renames change nothing, and a rename makes no version.
+	if m, _ := s.PlanMeta(ctx, p.ID, ann.ID); m.Name != "Editor's name" || m.Version != 1 {
+		t.Errorf("%+v", m)
+	}
+	if vs, _ := s.ListVersions(ctx, p.ID, ann.ID); len(vs) != 1 {
+		t.Errorf("a rename created a version: %+v", vs)
+	}
+	// The save after a rename still works with the same If-Match: the name is not part of the version.
+	if _, err := s.SaveVersion(ctx, p.ID, ann.ID, 1, []byte(`{"a":2}`), ""); err != nil {
+		t.Errorf("save after rename: %v", err)
+	}
+	dump, _ := s.AuditDump(ctx)
+	if strings.Count(dump, "plan.rename") != 2 || !strings.Contains(dump, `"from":"Old","to":"Owner's name"`) {
+		t.Errorf("audit:\n%s", dump)
+	}
+}

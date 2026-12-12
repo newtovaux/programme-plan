@@ -310,3 +310,29 @@ func (s *Store) GetVersion(ctx context.Context, planID, userID string, version i
 	blob, err := gunzip(packed, hardBlobLimit)
 	return v, blob, err
 }
+
+// RenamePlan changes a plan's name. Owners and editors may; a viewer gets ErrForbidden and a stranger ErrNotFound.
+// The name is metadata: it creates no version and needs no If-Match.
+func (s *Store) RenamePlan(ctx context.Context, planID, userID, name string) (PlanSummary, error) {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		role, err := roleIn(ctx, tx, planID, userID)
+		if err != nil {
+			return err
+		}
+		if !role.CanWrite() {
+			return ErrForbidden
+		}
+		var old string
+		if err := tx.QueryRowContext(ctx, `SELECT name FROM plans WHERE id = ?`, planID).Scan(&old); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE plans SET name = ? WHERE id = ?`, name, planID); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, userID, planID, "plan.rename", map[string]string{"from": old, "to": name})
+	})
+	if err != nil {
+		return PlanSummary{}, err
+	}
+	return s.PlanMeta(ctx, planID, userID)
+}

@@ -221,3 +221,29 @@ func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	middleware.WriteJSON(w, http.StatusOK, toVersionJSON(info, blob))
 }
+
+func (s *Server) renamePlan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, smallBody, &in) {
+		return
+	}
+	user := middleware.UserFrom(r.Context())
+	// Check access before judging the body, so a stranger learns nothing from a 422.
+	if _, err := s.Store.PlanRole(r.Context(), r.PathValue("id"), user.ID); err != nil {
+		s.storeErr(w, r, err)
+		return
+	}
+	name, ok := cleanText(in.Name, maxNameRunes, true)
+	if !ok {
+		fail(w, http.StatusUnprocessableEntity, "invalid_name", "the name must be 1 to 200 characters with no control characters")
+		return
+	}
+	p, err := s.Store.RenamePlan(r.Context(), r.PathValue("id"), user.ID, name)
+	if err != nil {
+		s.storeErr(w, r, err)
+		return
+	}
+	middleware.WriteJSON(w, http.StatusOK, toPlanJSON(p, nil))
+}

@@ -833,3 +833,81 @@ func TestViaTokenIsReported(t *testing.T) {
 		t.Errorf("ViaToken = %v, want [true false]", got)
 	}
 }
+
+func TestRenamePlanEndpoint(t *testing.T) {
+	e := newEnv(t)
+	owner := e.user("owner@example.com", pw)
+	editor, viewer := e.user("editor@example.com", pw), e.user("viewer@example.com", pw)
+	e.user("stranger@example.com", pw)
+	oc, ec, vc, sc := e.login("owner@example.com", pw), e.login("editor@example.com", pw), e.login("viewer@example.com", pw), e.login("stranger@example.com", pw)
+	_ = owner
+	id := e.createPlan(oc, "Original", map[string]any{"a": 1}).json()["id"].(string)
+	e.st.SetAccess(context.Background(), id, editor.ID, store.RoleEdit)
+	e.st.SetAccess(context.Background(), id, viewer.ID, store.RoleView)
+	rename := func(c *http.Cookie, name any, opts ...opt) resp {
+		return e.do("PATCH", "/api/plans/"+id, map[string]any{"name": name}, append([]opt{session(c)}, opts...)...)
+	}
+
+	tests := []struct {
+		who  string
+		c    *http.Cookie
+		want int
+	}{{"owner", oc, 200}, {"editor", ec, 200}, {"viewer", vc, 403}, {"stranger", sc, 404}, {"anonymous", nil, 401}}
+	for _, tc := range tests {
+		t.Run(tc.who, func(t *testing.T) {
+			w := rename(tc.c, "By "+tc.who)
+			if w.Code != tc.want {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if w.Code == 200 && (w.json()["name"] != "By "+tc.who || w.json()["version"] != float64(1) || w.Header().Get("ETag") != "") {
+				t.Errorf("%s", w.Body)
+			}
+		})
+	}
+	if g := e.do("GET", "/api/plans/"+id, nil, session(oc)); g.json()["name"] != "By editor" || g.json()["version"] != float64(1) {
+		t.Errorf("after: %s", g.Body)
+	}
+	if l := e.do("GET", "/api/plans", nil, session(vc)); l.json()["plans"].([]any)[0].(map[string]any)["name"] != "By editor" {
+		t.Errorf("the list shows a stale name: %s", l.Body)
+	}
+
+	// Same 404 for a stranger as for a plan that does not exist, even with a bad body.
+	stranger := e.do("PATCH", "/api/plans/"+id, map[string]any{"name": ""}, session(sc))
+	missing := e.do("PATCH", "/api/plans/AAAAAAAAAAAAAAAAAAAAAA", map[string]any{"name": ""}, session(sc))
+	if stranger.Code != 404 || stranger.Body.String() != missing.Body.String() {
+		t.Errorf("a stranger can tell the plan exists: %d %s / %d %s", stranger.Code, stranger.Body, missing.Code, missing.Body)
+	}
+
+	for name, body := range map[string]any{"empty": "", "blank": "   ", "too long": strings.Repeat("x", 201), "control char": "a\u0007b", "newline": "a\nb"} {
+		if w := rename(oc, body); w.Code != 422 || w.errCode() != "invalid_name" {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := e.do("PATCH", "/api/plans/"+id, `{"name":"x","owner":"me"}`, session(oc)); w.Code != 400 {
+		t.Errorf("unknown field: %d", w.Code)
+	}
+	if w := e.do("PATCH", "/api/plans/"+id, `{}`, session(oc)); w.Code != 422 {
+		t.Errorf("missing name: %d", w.Code)
+	}
+	if w := rename(oc, "  Trimmed  "); w.json()["name"] != "Trimmed" {
+		t.Errorf("not trimmed: %s", w.Body)
+	}
+	if w := rename(oc, "Hello <b>&"); w.json()["name"] != "Hello <b>&" {
+		t.Errorf("stored text altered: %s", w.Body)
+	}
+	// CSRF and tokens apply as on every other write.
+	if w := rename(oc, "x", hdr("Origin", "https://evil.example.com")); w.Code != 403 {
+		t.Errorf("foreign origin: %d", w.Code)
+	}
+	if w := rename(oc, "x", hdr("Content-Type", "text/plain")); w.Code != 415 {
+		t.Errorf("content type: %d", w.Code)
+	}
+	tok := e.token("editor@example.com")
+	if w := e.do("PATCH", "/api/plans/"+id, map[string]any{"name": "Via token"}, bearer(tok), delHdr("Origin")); w.Code != 200 || w.json()["name"] != "Via token" {
+		t.Errorf("token: %d %s", w.Code, w.Body)
+	}
+	// A rename does not disturb saving: If-Match is about the content version only.
+	if w := e.do("PUT", "/api/plans/"+id, map[string]any{"blob": map[string]any{"a": 2}}, session(oc), hdr("If-Match", `"1"`)); w.Code != 200 {
+		t.Errorf("save after rename: %d %s", w.Code, w.Body)
+	}
+}

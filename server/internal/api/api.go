@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/plans", authed(s.createPlan))
 	mux.Handle("GET /api/plans/{id}", authed(s.getPlan))
 	mux.Handle("PUT /api/plans/{id}", authed(s.savePlan))
+	mux.Handle("PATCH /api/plans/{id}", authed(s.renamePlan))
 	mux.Handle("GET /api/plans/{id}/versions", authed(s.listVersions))
 	mux.Handle("GET /api/plans/{id}/versions/{v}", authed(s.getVersion))
 
