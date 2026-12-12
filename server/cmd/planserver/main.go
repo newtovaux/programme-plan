@@ -11,6 +11,7 @@ const usage = `usage: planserver <command>
 commands:
   serve                                 run the API server
   migrate                               apply database migrations and exit
+  healthcheck                           exit 0 if the local server answers /healthz (for Docker)
   user create --email E --name N [--password-stdin | --prompt-password]
                                         create a user; without a password flag, print a one-time reset link
   user reset  --email E                 print a one-time password reset link (account recovery)
@@ -36,6 +37,8 @@ func run(args []string) error {
 		return serve()
 	case "migrate":
 		return migrate()
+	case "healthcheck":
+		return healthcheck()
 	case "user":
 		return userCmd(args[1:])
 	case "help", "-h", "--help":

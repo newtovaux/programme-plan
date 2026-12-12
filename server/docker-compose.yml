@@ -1,0 +1,20 @@
+# Run with:  APP_ORIGIN=https://plan.example.com docker compose up -d --build
+# APP_ORIGIN is the address people use in the browser (the reverse proxy's address), not this container's.
+services:
+  planserver:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN to the public address, e.g. https://plan.example.com}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    ports:
+      # Published on the host's loopback only; the reverse proxy forwards /api/* and /healthz here.
+      - "127.0.0.1:${HOST_PORT:-8090}:8080"
+    volumes:
+      - planserver-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  planserver-data:
