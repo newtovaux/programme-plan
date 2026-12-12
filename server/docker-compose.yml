@@ -1,4 +1,4 @@
-# Run with:  APP_ORIGIN=https://plan.example.com docker compose up -d --build
+# Settings come from .env (copy .env.example). Run with:  docker compose up -d --build
 # APP_ORIGIN is the address people use in the browser (the reverse proxy's address), not this container's.
 services:
   planserver:
@@ -10,6 +10,12 @@ services:
       # Other origins allowed to call the API from a browser with an API token, comma separated.
       # Use "null,file://" for a webapp opened from a file. Empty: same-origin only.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Optional; empty means the server's default.
+      RP_ID: ${RP_ID:-}
+      RP_NAME: ${RP_NAME:-}
+      MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-}
+      SESSION_IDLE: ${SESSION_IDLE:-}
+      SESSION_MAX: ${SESSION_MAX:-}
     ports:
       # Published on the host's loopback only; the reverse proxy forwards /api/* and /healthz here.
       - "127.0.0.1:${HOST_PORT:-8090}:8080"

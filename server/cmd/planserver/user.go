@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/newtovaux/planserver/internal/auth"
@@ -116,7 +115,7 @@ func printResetLink(ctx context.Context, cfg config.Config, st *store.Store, u s
 	return nil
 }
 
-// readPassword reads one line. On a terminal it turns echo off with stty (the standard library cannot) and asks twice.
+// readPassword reads one line. On a terminal it turns echo off (see term_*.go) and asks twice.
 func readPassword(interactive bool) (string, error) {
 	r := bufio.NewReader(os.Stdin)
 	if !interactive {
@@ -126,15 +125,12 @@ func readPassword(interactive bool) (string, error) {
 		}
 		return strings.TrimRight(line, "\r\n"), nil
 	}
-	off := exec.Command("stty", "-echo")
-	off.Stdin = os.Stdin
-	if err := off.Run(); err != nil {
+	restore, err := disableEcho(os.Stdin)
+	if err != nil {
 		return "", errors.New("cannot turn off terminal echo (is this a terminal?); use --password-stdin instead")
 	}
 	defer func() {
-		on := exec.Command("stty", "echo")
-		on.Stdin = os.Stdin
-		on.Run()
+		restore()
 		fmt.Fprintln(os.Stderr)
 	}()
 	ask := func(prompt string) (string, error) {

@@ -4,13 +4,15 @@ A small Go API that stores and versions programme plans for the Programme Plan a
 
 ## Run it in Docker
 
-You need Docker with Compose. From this directory:
+You need Docker with Compose. From this directory, create your settings file and start it:
 
 ```sh
-APP_ORIGIN=https://plan.example.com docker compose up -d --build
+cp .env.example .env
+$EDITOR .env          # set APP_ORIGIN, at least
+docker compose up -d --build
 ```
 
-`APP_ORIGIN` is the address people use in the browser (your reverse proxy's address), not the container's. It is required. `http` is accepted only for `localhost`.
+`APP_ORIGIN` is the address people use in the browser (your reverse proxy's address), not the container's. It is required, and `http` is accepted only for `localhost`. It lives in `.env` because Compose needs it for every command, including `docker compose exec`; without it you get "required variable APP_ORIGIN is missing a value". You can also set it for one command: `APP_ORIGIN=https://plan.example.com docker compose exec ...`.
 
 The API is published on `127.0.0.1:8090` (change it with `HOST_PORT`). Point the reverse proxy's `/api/*` and `/healthz` at it. Check it is up:
 
@@ -36,7 +38,7 @@ The database lives in the `planserver-data` volume, mounted at `/data`. The cont
 
 ### Configuration
 
-Set these in the compose file's `environment:` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `CORS_ORIGINS` [empty], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
+Set these in `.env` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `CORS_ORIGINS` [empty], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `HOST_PORT` [8090] picks the published port. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
 
 The session cookie is named `__Host-session` and is `Secure`, so browsers only send it over HTTPS (or from `localhost`).
 
@@ -52,10 +54,11 @@ The webapp's **File → Server…** takes the server's address and an API token.
    docker compose exec planserver /planserver token revoke --id <id>
    ```
 
-2. Tell the server which pages may call it from a browser, in the compose file's `CORS_ORIGINS` (comma separated, no wildcards):
+2. Tell the server which pages may call it from a browser, in `.env`'s `CORS_ORIGINS` (comma separated, no wildcards):
 
    ```sh
-   CORS_ORIGINS=null,file:// APP_ORIGIN=https://plan.example.com docker compose up -d
+   # in .env:  CORS_ORIGINS=null,file://
+   docker compose up -d
    ```
 
    `null` allows a webapp opened from a file (some browsers send `file://` instead: list both, `null,file://`). Add `https://other.example.com` for a hosted copy. Leave it empty to allow only the same origin. CORS never allows cookies cross-origin, so those calls need a token.

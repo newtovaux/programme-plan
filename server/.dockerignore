@@ -4,3 +4,4 @@ bin
 *.db-wal
 Dockerfile
 docker-compose.yml
+.env
