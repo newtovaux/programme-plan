@@ -507,6 +507,9 @@ f.onload = async () => {
         ok(w.serverBase(input) === want, `server address "${input}" becomes ${want}`);
       for (const bad of ['', '   ', 'ftp://x.example.com', 'http://u:p@x.example.com', 'http://'])
         throws(() => w.serverBase(bad), /address|valid|username/, `server address "${bad}" is refused`);
+      for (const [proto, url, want] of [['https:', 'http://localhost:8090', false], ['https:', 'http://127.0.0.1:8090', false], ['https:', 'http://[::1]:8090', false], ['https:', 'http://app.localhost', false],
+        ['https:', 'http://192.168.1.20:8090', true], ['https:', 'http://plan.example.com', true], ['https:', 'http://127.example.com', true], ['https:', 'https://plan.example.com', false], ['file:', 'http://192.168.1.20:8090', false], ['http:', 'http://192.168.1.20', false]])
+        ok(w.blocksMixedContent(proto, url) === want, `${proto} page calling ${url}: ${want ? 'blocked' : 'allowed'}`);
       throws(() => w.serverToken('has space'), /characters/, 'a token with a space is refused');
       throws(() => w.serverToken(''), /Enter the token/, 'an empty token is refused');
 

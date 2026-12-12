@@ -1307,9 +1307,16 @@ async function serverCall(conf, method, path, body, headers) {
   return { status: r.status, ok: r.ok, data, etag: r.headers.get('ETag') };
 }
 const serverMsg = r => r.data?.error?.message || `HTTP ${r.status}`;
+// An https page may not call a plain http server, except one on this computer (localhost, 127.x, ::1), which Chrome and Firefox allow.
+function blocksMixedContent(pageProtocol, url) {
+  if (pageProtocol !== 'https:' || !url.startsWith('http:')) return false;
+  const h = new URL(url).hostname;
+  return !(h === 'localhost' || h.endsWith('.localhost') || /^127(\.\d{1,3}){3}$/.test(h) || h === '[::1]');
+}
 function unreachableHelp(conf) {
-  let m = `Could not reach ${conf.url}. Check the address and that the server is running.`;
-  if (location.protocol === 'https:' && conf.url.startsWith('http:')) m += ' This page is https, so the browser blocks a plain http server; use an https address.';
+  let m = `Could not reach ${conf.url}. Check the address (including the port) and that the server is running.`;
+  if (blocksMixedContent(location.protocol, conf.url)) m += ' This page is https, so the browser blocks a plain http server; use an https address.';
+  else if (location.protocol === 'https:' && !blocksMixedContent(location.protocol, conf.url) && /^http:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:|\/|$)/.test(conf.url)) m += ' If the browser asks to allow access to devices on your local network, allow it.';
   m += location.protocol === 'file:'
     ? ' The server must allow pages opened from a file: its CORS_ORIGINS must include null (or file:// in some browsers).'
     : ` The server must allow this page: its CORS_ORIGINS must include ${location.origin}.`;

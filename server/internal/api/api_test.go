@@ -794,6 +794,16 @@ func TestCORS(t *testing.T) {
 			t.Errorf("preflight from %s was allowed: %d %v", origin, w.Code, w.Header())
 		}
 	}
+	// Chrome's local-network preflight (a public page calling a local server) is answered for allowed origins only.
+	if w := e.do("OPTIONS", "/api/me", nil, hdr("Origin", "null"), hdr("Access-Control-Request-Method", "GET"), hdr("Access-Control-Request-Private-Network", "true")); w.Header().Get("Access-Control-Allow-Private-Network") != "true" {
+		t.Errorf("local-network preflight not answered: %v", w.Header())
+	}
+	if w := e.do("OPTIONS", "/api/me", nil, hdr("Origin", "https://evil.example.com"), hdr("Access-Control-Request-Method", "GET"), hdr("Access-Control-Request-Private-Network", "true")); w.Header().Get("Access-Control-Allow-Private-Network") != "" {
+		t.Error("local-network preflight answered for a disallowed origin")
+	}
+	if w := e.do("OPTIONS", "/api/me", nil, hdr("Origin", "null"), hdr("Access-Control-Request-Method", "GET")); w.Header().Get("Access-Control-Allow-Private-Network") != "" {
+		t.Error("Allow-Private-Network sent without being asked")
+	}
 	// A real request from an allowed origin gets the headers and can read ETag.
 	w := e.do("GET", "/api/me", nil, bearer(tok), hdr("Origin", "null"))
 	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "null" || !strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "ETag") || !strings.Contains(w.Header().Get("Vary"), "Origin") {

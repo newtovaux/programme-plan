@@ -268,6 +268,12 @@ func CORS(allowed []string) func(http.Handler) http.Handler {
 					h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
 					h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match")
 					h.Set("Access-Control-Max-Age", "600")
+					// A public page calling a server on a private or local address (https page, localhost API)
+					// triggers Chrome's local-network preflight, which wants this answer. The origin is already
+					// on the allow-list, so agreeing changes nothing for anyone else.
+					if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
+						h.Set("Access-Control-Allow-Private-Network", "true")
+					}
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}

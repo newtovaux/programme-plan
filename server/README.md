@@ -63,6 +63,8 @@ The webapp's **File → Server…** takes the server's address and an API token.
 
    `null` allows a webapp opened from a file (some browsers send `file://` instead: list both, `null,file://`). Add `https://other.example.com` for a hosted copy. Leave it empty to allow only the same origin. CORS never allows cookies cross-origin, so those calls need a token.
 
+Using the hosted app at `https://newtovaux.github.io` with a server on the same computer: set `CORS_ORIGINS=https://newtovaux.github.io` in `.env`, restart with `docker compose up -d --build`, and enter `http://localhost:8090` (include the port) in File → Server…. Chrome and Firefox let an https page call `localhost` over plain http, and Chrome may ask to allow access to devices on your local network: allow it. Safari does not allow it. For any other machine, use an https address.
+
 A token acts as its user: it can read and save that user's plans, and nothing else. Treat it like a password. A page served over https can't call a plain http server, so put the API behind https.
 
 ## Develop
