@@ -182,9 +182,21 @@ type Credentials interface {
 	LookupAPIToken(ctx context.Context, token string) (store.User, error)
 }
 
+// Guard throttles repeated failures. Auth consults it for bad bearer tokens, keyed by client address.
+type Guard interface {
+	Blocked(key string) (time.Duration, bool)
+	Fail(key string) (time.Duration, bool)
+}
+
 // Auth requires a signed-in user. An Authorization: Bearer API token is used if one is sent (and then the
 // cookie is ignored, even when the token is bad); otherwise the session cookie.
 func Auth(creds Credentials, log *slog.Logger) func(http.Handler) http.Handler {
+	return AuthGuarded(creds, log, nil, false)
+}
+
+// AuthGuarded is Auth plus a guard on bad bearer tokens: a client address that keeps presenting tokens that are
+// not valid is answered 429 (with Retry-After) before the token is even looked up. A nil guard turns this off.
+func AuthGuarded(creds Credentials, log *slog.Logger, guard Guard, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var (
@@ -199,6 +211,12 @@ func Auth(creds Credentials, log *slog.Logger) func(http.Handler) http.Handler {
 					return
 				}
 				viaToken = true
+				if guard != nil {
+					if wait, blocked := guard.Blocked("token:" + ClientIP(r, trustProxy)); blocked {
+						TooManyRequests(w, wait)
+						return
+					}
+				}
 				u, err = creds.LookupAPIToken(r.Context(), strings.TrimSpace(h[7:]))
 			} else {
 				c, cerr := r.Cookie(SessionCookie)
@@ -215,6 +233,9 @@ func Auth(creds Credentials, log *slog.Logger) func(http.Handler) http.Handler {
 					return
 				}
 				if viaToken {
+					if guard != nil {
+						guard.Fail("token:" + ClientIP(r, trustProxy))
+					}
 					WriteError(w, http.StatusUnauthorized, "invalid_token", "that token is not valid: it may have been revoked or have expired")
 				} else {
 					WriteError(w, http.StatusUnauthorized, "unauthenticated", "your session has ended, sign in again")

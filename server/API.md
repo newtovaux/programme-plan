@@ -28,6 +28,7 @@ TOKEN=pp_...                    # a personal API token (see "Getting a token")
   - [GET /api/plans/{id}/versions/{v}](#get-apiplansidversionsv)
 - [Concurrency: ETag and If-Match](#concurrency-etag-and-if-match)
 - [CORS](#cors)
+- [Rate limiting](#rate-limiting)
 - [Limits](#limits)
 - [Not implemented yet](#not-implemented-yet)
 
@@ -109,6 +110,7 @@ fields (see `version_conflict`).
 | 413 | `too_large` | Plan exceeds `MAX_BLOB_BYTES` |
 | 415 | `unsupported_media_type` | Missing `Content-Type: application/json` |
 | 428 | `precondition_required` | `PUT` without `If-Match` |
+| 429 | `rate_limited` | Too many failed logins or bad tokens (see [Rate limiting](#rate-limiting)) |
 
 ## Endpoints
 
@@ -159,7 +161,7 @@ Set-Cookie: __Host-session=8wnbfi89...; Path=/; Max-Age=2591999; HttpOnly; Secur
 ```
 
 Response: the [user object](#get-apime). Errors: `401 invalid_credentials`,
-`403 bad_origin`.
+`403 bad_origin`, `429 rate_limited`.
 
 ### POST /api/auth/logout
 
@@ -421,12 +423,45 @@ Access-Control-Max-Age: 600
 An origin that isn't listed gets no `Access-Control-*` headers, so the browser
 blocks the call.
 
+## Rate limiting
+
+Repeated failures are slowed down with an escalating lockout. A blocked request is
+answered before any password or token is checked, so even the right credentials are
+refused until the wait is over:
+
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+
+{"error":{"code":"rate_limited","message":"too many failed attempts: wait before trying again","retry_after_seconds":30}}
+```
+
+Wait `Retry-After` seconds, then try again. Each further failure after a lockout
+doubles the next one, up to a cap.
+
+| What is counted | Limit | First lockout | Cap |
+| --- | --- | --- | --- |
+| Failed logins from one address for one account | 5 in 15 min | 30 s | 15 min |
+| Failed logins from one address, any accounts | 20 in 15 min | 30 s | 15 min |
+| Failed logins for one account, from any address | 50 in 1 h | 60 s | 30 min |
+| Invalid bearer tokens from one address | 20 in 5 min | 30 s | 15 min |
+
+- A successful login clears the first counter. Only failures count: valid tokens and
+  sessions are never throttled by their own use.
+- A locked address can still use a browser session cookie; the token limit only
+  applies to requests that send `Authorization: Bearer`.
+- Unknown emails are counted exactly like real ones, so a lockout never reveals
+  whether an account exists.
+- Counters are kept in memory: a restart clears them. Behind a reverse proxy set
+  `TRUST_PROXY=true`, or every client appears as the proxy's address and shares one
+  limit.
+- Lockouts are written to the audit log (`login.throttled`, `login.locked`).
+
 ## Limits
 
 - **Plan size:** `MAX_BLOB_BYTES` (default 5 MiB); larger saves
   return `413 too_large`.
 - **Versions:** every save keeps a version; there's no automatic purge yet.
-- Login rate limiting is not implemented yet.
 
 See [README.md](README.md) for all configuration variables.
 

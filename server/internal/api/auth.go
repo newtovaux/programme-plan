@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 
 	"github.com/newtovaux/planserver/internal/auth"
 	"github.com/newtovaux/planserver/internal/middleware"
@@ -52,6 +53,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, smallBody, &in) {
 		return
 	}
+	ip := middleware.ClientIP(r, s.Cfg.TrustProxy)
+	tag := emailTag(in.Email)
+	keys := loginKeys{ip: "ip:" + ip, pair: "pair:" + ip + "|" + tag, acct: "acct:" + tag}
+	if wait, blocked := s.Limits.loginBlocked(keys); blocked {
+		s.Store.Audit(r.Context(), "", "", "login.throttled", map[string]string{"email_tag": tag})
+		middleware.TooManyRequests(w, wait)
+		return
+	}
 	// Whether or not the account exists (or has a password), the same work is done and the same answer given.
 	user, err := s.Store.UserByEmail(r.Context(), in.Email)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -69,7 +78,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		ok, _ = auth.Verify(in.Password, hash)
 	}
 	if !ok || err != nil || !user.HasPassword() {
-		s.Store.Audit(r.Context(), user.ID, "", "login.failure", map[string]string{"email_tag": emailTag(in.Email)})
+		s.Store.Audit(r.Context(), user.ID, "", "login.failure", map[string]string{"email_tag": tag})
+		if wait, blocked := s.Limits.loginFailed(keys); blocked {
+			s.Store.Audit(r.Context(), "", "", "login.locked", map[string]string{"email_tag": tag, "seconds": fmt.Sprint(int(wait.Seconds()))})
+		}
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "that email and password do not match")
 		return
 	}
@@ -80,6 +92,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	s.Limits.Login.Reset(keys.pair)
 	// A new token on every login: an old cookie is never promoted.
 	tok, sess, err := s.Store.CreateSession(r.Context(), user.ID)
 	if err != nil {

@@ -4,6 +4,8 @@ package middleware
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"time"
 )
 
 // WriteJSON writes v as the JSON response body.
@@ -40,4 +42,15 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 // WriteErrorExtra is WriteError with extra fields inside the error object.
 func WriteErrorExtra(w http.ResponseWriter, status int, code, message string, extra map[string]any) {
 	WriteJSON(w, status, map[string]ErrorBody{"error": {Code: code, Message: message, Extra: extra}})
+}
+
+// TooManyRequests answers 429 and tells the client how long to wait.
+func TooManyRequests(w http.ResponseWriter, wait time.Duration) {
+	secs := int((wait + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	WriteErrorExtra(w, http.StatusTooManyRequests, "rate_limited",
+		"too many failed attempts: wait before trying again", map[string]any{"retry_after_seconds": secs})
 }
