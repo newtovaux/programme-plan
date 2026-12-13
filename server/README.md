@@ -94,6 +94,12 @@ Using the hosted app at `https://newtovaux.github.io` with a server on the same 
 
 A token acts as its user: it can read and save that user's plans, and nothing else. Treat it like a password. A page served over https can't call a plain http server, so put the API behind https.
 
+### Brute-force protection
+
+Failed logins and invalid API tokens are rate limited with an escalating lockout (for example, 5 wrong passwords from one address for one account locks that address out for 30 seconds, then 60, and so on up to 15 minutes). Limits are per address, per account and per address and account, and are the same for unknown emails, so they reveal nothing. Details are in [API.md](API.md#rate-limiting).
+
+Counters live in memory and reset when the server restarts. If the server runs behind a reverse proxy, set `TRUST_PROXY=true` so the real client address is used; without it every client looks like the proxy and they all share one limit.
+
 ## API reference
 
 Every endpoint, with curl examples and real responses, is in [API.md](API.md).

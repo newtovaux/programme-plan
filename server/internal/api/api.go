@@ -32,11 +32,14 @@ type Server struct {
 	// This is the place to add schema validation later.
 	ValidateBlob func(json.RawMessage) error
 
+	// Limits throttle repeated failures. New sets sensible defaults; tests may replace or re-clock them.
+	Limits Limits
+
 	dummyHash string // verified against when the email is unknown, so login timing does not reveal accounts
 }
 
 func New(cfg config.Config, st *store.Store, log *slog.Logger) (*Server, error) {
-	s := &Server{Cfg: cfg, Store: st, Log: log, PasswordParams: auth.DefaultParams, ValidateBlob: RequireJSONObject}
+	s := &Server{Cfg: cfg, Store: st, Log: log, PasswordParams: auth.DefaultParams, ValidateBlob: RequireJSONObject, Limits: NewLimits()}
 	return s, s.initDummy()
 }
 
@@ -64,7 +67,7 @@ const (
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	authed := func(h http.HandlerFunc) http.Handler {
-		return middleware.Auth(s.Store, s.Log)(h)
+		return middleware.AuthGuarded(s.Store, s.Log, s.Limits.Token, s.Cfg.TrustProxy)(h)
 	}
 
 	mux.HandleFunc("GET /healthz", s.health)
