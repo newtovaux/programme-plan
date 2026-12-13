@@ -1,7 +1,11 @@
 GO ?= go
 BIN := bin/planserver
 
-.PHONY: build test lint run
+.PHONY: build test lint run sync-web
+
+# The server embeds a copy of ../programme-plan.html. Run this after changing the app; `make test` fails if the copy is stale.
+sync-web:
+	cp ../programme-plan.html internal/web/programme-plan.html
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/planserver

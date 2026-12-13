@@ -17,6 +17,7 @@ import (
 	"github.com/newtovaux/planserver/internal/config"
 	"github.com/newtovaux/planserver/internal/middleware"
 	"github.com/newtovaux/planserver/internal/store"
+	"github.com/newtovaux/planserver/internal/web"
 )
 
 // Server wires the store, config and logger to the HTTP handlers.
@@ -71,6 +72,11 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	mux.HandleFunc("GET /healthz", s.health)
+
+	// The app itself, so it and the API can share one origin. Every other path stays a JSON 404.
+	app := web.New()
+	mux.Handle("GET /{$}", app)
+	mux.Handle("GET /programme-plan.html", app)
 
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.Handle("POST /api/auth/logout", authed(s.logout))

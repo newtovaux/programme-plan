@@ -165,3 +165,25 @@ func TestLockoutsAreAudited(t *testing.T) {
 		}
 	}
 }
+
+func TestServesTheAppAtRootOnly(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/", "/programme-plan.html"} {
+		w := e.do("GET", p, nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "<title>") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'sha256-") {
+			t.Errorf("%s: %d %v", p, w.Code, w.Header())
+		}
+	}
+	for _, p := range []string{"/other", "/index.html", "/api"} {
+		if w := e.do("GET", p, nil); w.Code != 404 || w.errCode() != "not_found" {
+			t.Errorf("%s: %d %s", p, w.Code, w.Body)
+		}
+	}
+	if w := e.do("POST", "/", nil); w.Code == 200 {
+		t.Errorf("POST / served the app")
+	}
+	// API responses keep the locked-down policy.
+	if csp := e.do("GET", "/healthz", nil).Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "script-src") {
+		t.Errorf("API CSP: %q", csp)
+	}
+}

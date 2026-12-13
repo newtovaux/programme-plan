@@ -17,7 +17,7 @@ services:
       SESSION_IDLE: ${SESSION_IDLE:-}
       SESSION_MAX: ${SESSION_MAX:-}
     ports:
-      # Published on the host's loopback only; the reverse proxy forwards /api/* and /healthz here.
+      # Published on the host's loopback only; the reverse proxy forwards everything here (the app at /, /api/*, /healthz).
       - "127.0.0.1:${HOST_PORT:-8090}:8080"
     volumes:
       - planserver-data:/data

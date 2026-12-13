@@ -1,0 +1,1753 @@
+<!DOCTYPE html>
+<!--
+=====================================================================
+ PROGRAMME PLAN: JSON FORMATS (for people and agents generating data)
+=====================================================================
+
+AI agents: read AGENTS.md first (https://github.com/newtovaux/programme-plan/blob/master/AGENTS.md,
+or the AGENTS.md file next to this one). It says which format to use, how to amend an existing
+plan safely, and gives a checklist to run before replying. This comment is the full specification.
+
+There are three ways to load JSON. A and B are in the File menu, C is in a workstream's edit form:
+
+  A) "Add from JSON…"  MERGES a snippet into the current plan.   Use this to add work.
+  B) "Import JSON…"    REPLACES the whole plan with a full export.
+
+Common rules
+  * Dates are strings "YYYY-MM-DD". An activity's "end" is inclusive (its last day).
+  * "type" is "activity" (has "start" and "end") or "milestone" (has "start" only: its date).
+  * "status" (optional, default "notstarted"): "notstarted" | "ontrack" | "atrisk" | "offtrack" | "complete".
+  * "pct" (optional, activities only): number 0 to 100, percent complete.
+  * "owner", "notes" (optional): plain text.
+  * "tags" (optional): list of up to 20 short labels, each 1 to 30 characters, no commas,
+    e.g. ["Phase 2", "Regulatory"]. Tags are matched ignoring capitals. Used for filtering.
+  * "color" (optional): "#rrggbb", six hex digits.
+  * Ids: 1 to 40 characters from A-Z a-z 0-9 _ and the hyphen.
+  * Dependencies are finish-to-start: the item cannot start until each listed predecessor finishes.
+  * Plain JSON only: double quotes, no comments, no trailing commas.
+
+A) SNIPPET for "Add from JSON…" (merge)
+  {
+    "workstreams": [
+      {
+        "name": "Delivery",                 required. Matched to an existing workstream by name
+                                            (ignoring case); if none matches, a new one is created.
+        "color": "#3f7d5a",                 optional; only used when a new workstream is created.
+        "items": [                          optional; activities and milestones to add.
+          {
+            "id": "pilot",                  optional local reference, only so other items in this
+                                            snippet can depend on it. New ids are generated on import.
+            "type": "activity",             required.
+            "name": "Pilot in two areas",   required, non-empty.
+            "start": "2027-02-01",          required.
+            "end": "2027-03-31",            required for activities; leave out for milestones.
+            "status": "notstarted",         optional.
+            "pct": 0,                       optional.
+            "owner": "Delivery Lead",       optional.
+            "tags": ["Phase 2"],            optional.
+            "notes": "",                    optional.
+            "dependsOn": ["Build phase 1"]  optional. Each entry is EITHER a local "id" from this
+                                            snippet, OR the id of an item already in the plan, OR the
+                                            exact name of an item (in this snippet or already in the plan).
+                                            A name must match exactly one item. "deps" is accepted too.
+          },
+          { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["pilot"] }
+        ]
+      }
+    ]
+  }
+  Items are always added, never updated: adding the same snippet twice creates duplicates.
+  The whole snippet is checked first; if anything is wrong nothing is added and the error says why.
+  Dependencies must not form a loop.
+
+B) FULL PLAN for "Import JSON…" (replace). This is exactly what "Export JSON" writes:
+  {
+    "name": "Programme name",
+    "zoom": "month",                        optional: "week" | "month" | "quarter".
+    "workstreams": [
+      {
+        "id": "ws-delivery",                required, unique.
+        "name": "Delivery",                 required.
+        "color": "#3f7d5a",                 required.
+        "items": [
+          { "id": "a1", "type": "activity", "name": "Build phase 1", "start": "2027-01-10", "end": "2027-03-05",
+            "status": "ontrack", "pct": 40, "owner": "Supplier", "tags": ["Phase 1"], "notes": "", "deps": [] },
+          { "id": "m1", "type": "milestone", "name": "Go-live", "start": "2027-03-15", "deps": ["a1"] }
+        ]
+      }
+    ]
+  }
+  Here every id is required and unique, and "deps" lists item ids only (not names).
+
+C) ITEMS for one workstream ("Add items from JSON…", in the edit form of a workstream: click its name).
+  A list of items, or { "items": [ … ] }. The item fields and rules are exactly those in A. The items are
+  added to that workstream, so there is no workstream "name" or "color" here. "dependsOn" works as in A.
+  Like A, items are always added as new, and nothing is added if anything is wrong.
+    [
+      { "type": "activity", "name": "Pilot in two areas", "start": "2027-02-01", "end": "2027-03-31" },
+      { "type": "milestone", "name": "Pilot complete", "start": "2027-03-31", "dependsOn": ["Pilot in two areas"] }
+    ]
+
+TEMPLATES (optional, format B only). "templates" is a list of reusable workstreams, kept in the plan
+and in the export. Users add one with File > Add from template. Keep the list when you edit a plan.
+  "templates": [
+    { "id": "tpl-release", "name": "Standard release", "color": "#7a4f9a",
+      "items": [
+        { "ref": "i0", "type": "activity", "name": "Build", "offset": 0, "days": 20, "owner": "Dev lead",
+          "tags": ["Release"], "notes": "", "deps": [] },
+        { "ref": "i1", "type": "milestone", "name": "Release", "offset": 30, "deps": ["i0"] }
+      ] }
+  ]
+  Each template needs a unique "id", a "name", a "color" (#rrggbb) and "items". Items have no dates:
+  "offset" is whole days from the template's first item (the first has offset 0), and an activity's
+  "days" is its length in days minus one (so a one-day activity has days 0; end = start + days).
+  "ref" is a local id (same characters as ids, unique within the template); "deps" lists refs of other
+  items in the same template. Status and % complete are never stored. Optional: owner, notes, tags.
+
+The backup reminder dates are kept in the browser's storage, not in the plan or the export.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programme Plan</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2032%2032%22%3E%3Crect%20width=%2232%22%20height=%2232%22%20rx=%226%22%20fill=%22%232f5d8a%22/%3E%3Crect%20x=%225%22%20y=%227%22%20width=%2213%22%20height=%224%22%20rx=%222%22%20fill=%22%23fff%22/%3E%3Crect%20x=%2210%22%20y=%2214%22%20width=%2214%22%20height=%224%22%20rx=%222%22%20fill=%22%23fff%22%20fill-opacity=%22.8%22/%3E%3Crect%20x=%2215%22%20y=%2221%22%20width=%229%22%20height=%224%22%20rx=%222%22%20fill=%22%23fff%22%20fill-opacity=%22.6%22/%3E%3Cpath%20d=%22M26%2018.5l3%203-3%203-3-3z%22%20fill=%22%23f2a33a%22/%3E%3C/svg%3E">
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1f2328;--muted:#6a6f76;--line:#e2dfd9;--soft:#f0eee9;--accent:#2f5d8a;--today:#c2410c;--label:280px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+#progName{font:600 20px/1.2 inherit;border:1px solid transparent;border-radius:6px;padding:4px 6px;background:none;color:inherit;min-width:200px;field-sizing:content}
+.legend{margin-left:auto}
+#unexported{display:inline-flex;cursor:help;color:#d97706}
+#unexported[hidden]{display:none}
+.iconbtn{display:inline-flex;align-items:center;border:0;background:none;padding:2px;cursor:pointer;color:var(--muted)}
+.iconbtn[hidden]{display:none}
+#sync[data-state=saved]{color:#2e7d32}
+#sync[data-state=offline]{color:#d97706}
+#sync[data-state=conflict],#sync[data-state=auth],#sync[data-state=missing],#sync[data-state=readonly],#sync[data-state=rejected]{color:#b42318}
+#syncNote{margin:0 0 10px;padding:8px 12px;border:1px solid #b42318;border-radius:6px;background:#fdecea;color:#7a1a12}
+#syncNote button{margin-left:6px;padding:2px 8px;font-size:12px}
+#progName:hover,#progName:focus{border-color:var(--line);outline:none}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{background:var(--soft)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(1.1)}
+button.danger{color:#b42318}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+main{padding:16px 20px}
+.scroll{overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;max-height:calc(100vh - 160px)}
+.board{position:relative}
+.row{display:flex;min-height:34px;border-bottom:1px solid var(--soft)}
+.label{position:sticky;left:0;z-index:3;flex:0 0 var(--label);width:var(--label);background:var(--panel);border-right:1px solid var(--line);padding:6px 10px;display:flex;align-items:center;gap:8px;min-width:0}
+.track{position:relative;flex:none}
+.head{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);min-height:30px}
+.head .label{z-index:6;font-weight:600;color:var(--muted);font-size:12px}
+.m{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);font-size:11px;color:var(--muted);padding:8px 4px;white-space:nowrap;overflow:hidden}
+.grid{position:absolute;top:0;bottom:0;border-left:1px solid var(--soft);z-index:0;pointer-events:none}
+.wkend{position:absolute;top:0;bottom:0;background:rgba(47,93,138,.07);z-index:0;pointer-events:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.todayline{position:absolute;top:0;bottom:0;border-left:2px solid var(--today);z-index:2;pointer-events:none}
+.todayline span{position:sticky;top:0;display:block;background:var(--today);color:#fff;font-size:10px;padding:1px 4px;border-radius:0 3px 3px 0;width:max-content}
+.ws{background:var(--soft)}
+.ws .label{background:var(--soft);font-weight:600}
+.ws .sw{flex:none;width:10px;height:10px;border-radius:2px;background:var(--c)}
+.ws .name{cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws .name:hover{text-decoration:underline}
+.tools{display:flex;gap:2px}
+.tools button{padding:1px 6px;font-size:12px;font-weight:400}
+.span{position:absolute;top:13px;height:8px;border-radius:4px;opacity:.35}
+.item{cursor:pointer}
+.item:hover .label,.item:hover{background:#faf9f7}
+.item .label{padding-left:28px;flex-direction:column;align-items:flex-start;justify-content:center;gap:0}
+.item .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .dt{font-size:11px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{position:absolute;top:8px;height:18px;border-radius:4px;z-index:1;min-width:3px;overflow:hidden}
+.bar .done{position:absolute;left:0;top:0;bottom:0}
+.rag{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted)}
+.ms{position:absolute;top:9px;width:16px;height:16px;transform:translateX(-8px) rotate(45deg);border-radius:2px;z-index:1;border:2px solid var(--panel)}
+.msname{position:absolute;top:9px;font-size:11px;color:var(--muted);white-space:nowrap;z-index:1}
+.deps{position:absolute;left:0;top:0;z-index:2;pointer-events:none;overflow:visible}
+.deps>path{fill:none;stroke:#8a8f96;stroke-width:1.5}
+.deps>path.bad{stroke:#b42318;stroke-dasharray:4 3}
+.warn{color:#b42318;cursor:help}
+.deplist{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 8px;margin-top:3px}
+.deplist .dg{font-size:11px;font-weight:600;color:var(--muted);margin:6px 0 2px}
+dialog label.ck{display:flex;align-items:center;gap:6px;margin:0;padding:2px 0;color:var(--ink);font-size:13px;cursor:pointer}
+dialog label.ck input{display:inline;width:auto;margin:0}
+dialog label.ck span{margin-left:auto;color:var(--muted);font-size:11px}
+.empty{padding:48px 20px;text-align:center;color:var(--muted)}
+dialog{border:1px solid var(--line);border-radius:10px;padding:20px;width:min(440px,calc(100vw - 32px));box-shadow:0 10px 40px rgba(0,0,0,.15)}
+dialog::backdrop{background:rgba(0,0,0,.25)}
+dialog h2{margin:0 0 14px;font-size:17px}
+dialog label{display:block;margin-bottom:10px;font-size:12px;color:var(--muted)}
+dialog input,dialog select,dialog textarea{display:block;width:100%;margin-top:3px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:14px}
+dialog input[type=color]{height:36px;padding:2px}
+dialog textarea{min-height:70px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.err{color:#b42318;font-size:12px;min-height:1em;margin:0 0 8px}
+.actions{display:flex;gap:8px}
+.actions .sp{flex:1}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+.filters select,.filters input{padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.filters .sp{flex:1}
+.cnt{color:var(--muted);font-size:12px;font-weight:400}
+.chev{border:0;background:none;padding:0;width:16px;color:var(--muted);flex:none}
+.printonly{display:none}
+.menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:230px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.menu button,.results button{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:7px 10px}
+.menu .hint,.results .hint{display:block;font-size:11px;color:var(--muted)}
+.results{max-height:50vh;overflow:auto;margin:10px 0}
+[data-mark]{cursor:grab;touch-action:none}
+[data-mark]:active{cursor:grabbing}
+.row.droptarget,.row.droptarget .label{background:#dbe7f3}
+.grip{position:absolute;top:0;bottom:0;width:6px;cursor:ew-resize}
+.bar{cursor:grab}
+.grip[data-grip=start]{left:0}
+.grip[data-grip=end]{right:0}
+.bar:hover .grip{background:rgba(0,0,0,.18)}
+.row.found,.row.found .label{animation:found 2.5s ease-out}
+@keyframes found{from{background:#fde68a}}
+.results button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.row.item:focus-visible,.ws .name:focus-visible,#report tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body.reporting .planonly{display:none}
+#report{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.rcontrols{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.rcontrols input,.rcontrols select{display:block;margin-top:3px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:13px}
+#report h2{margin:8px 0 2px;font-size:18px}
+#report .sub{margin:0 0 12px;color:var(--muted);font-size:13px}
+#report h3{font-size:15px;margin:20px 0 6px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:110px;font-size:12px;color:var(--muted)}
+.tile b{display:block;font-size:20px;color:var(--ink)}
+.tw{overflow-x:auto}
+#report table{width:100%;border-collapse:collapse;font-size:13px}
+#report th{text-align:left;font-size:11px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:4px 8px;white-space:nowrap}
+#report td{border-bottom:1px solid var(--soft);padding:5px 8px;vertical-align:top}
+#report tbody tr{cursor:pointer}
+#report tbody tr:hover{background:#faf9f7}
+.none{color:var(--muted);font-size:13px;margin:0}
+#backupNote{margin:0 0 10px;padding:8px 12px;border:1px solid #d97706;border-radius:6px;background:#fff7e6;color:#7a4a00}
+#backupNote button{margin-left:6px;padding:2px 8px;font-size:12px}
+.tpl-note{font-size:12px;color:var(--muted);margin:0 0 10px}
+#saveErr{margin:0 0 10px;padding:8px 12px;border:1px solid #b42318;border-radius:6px;background:#fdecea;color:#b42318}
+@media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  header .toolbar,.tools,.noprint,.menu,#sync{display:none}
+  .printonly{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  body{background:#fff}
+  main{padding:0}
+  .scroll{max-height:none;overflow:visible;border:0}
+  .label,.head{position:static}
+  #report{border:0;padding:0}
+  tr{break-inside:avoid}
+}
+</style>
+<style id="pageSize"></style>
+</head>
+<body>
+<header>
+  <input id="progName" aria-label="Programme name">
+  <span id="unexported" role="img" aria-label="Changed since last JSON export" title="Changed since last JSON export" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 3h13l3 3v15H4z"/><path d="M8 3v6h8V3M7 21v-7h10v7"/></svg></span>
+  <button id="sync" class="iconbtn" aria-label="Server" hidden></button>
+  <div class="legend" id="legend"></div>
+  <div class="toolbar">
+    <div class="seg" id="view">
+      <button data-v="plan">Plan</button><button data-v="report">Report</button>
+    </div>
+    <div class="seg planonly" id="zoom">
+      <button data-z="week">Weeks</button><button data-z="month">Months</button><button data-z="quarter">Quarters</button>
+    </div>
+    <button class="planonly" id="toToday">Today</button>
+    <button class="primary planonly" id="addWs">+ Workstream</button>
+    <button popovertarget="fileMenu" aria-haspopup="true">File ▾</button>
+    <div popover id="fileMenu" class="menu">
+      <button id="newProg">New Programme…<span class="hint">Replaces the current plan with an empty one</span></button>
+      <button id="search">Search…<span class="hint">Find an activity or milestone · Ctrl+K (⌘K on Mac)</span></button>
+      <hr>
+      <button id="serverBtn">Server…<span class="hint">Save this plan to a Programme Plan server, with autosave</span></button>
+      <hr>
+      <button id="export">Export JSON<span class="hint">Backup, or to share and import later</span></button>
+      <button id="exportCsv">Export CSV<span class="hint">For Excel</span></button>
+      <hr>
+      <button id="addJson">Add from JSON…<span class="hint">Paste workstreams or activities to add</span></button>
+      <button id="addTpl">Add from template…<span class="hint">A workstream saved from another plan or this one</span></button>
+      <button id="import">Import JSON…<span class="hint">Replaces the current plan</span></button>
+    </div>
+    <button popovertarget="printMenu" aria-haspopup="true">Print ▾</button>
+    <div popover id="printMenu" class="menu">
+      <button data-print="">Print<span class="hint">Actual size</span></button>
+      <button class="planonly" data-print="landscape">Fit to width, A4 landscape</button>
+      <button class="planonly" data-print="portrait">Fit to width, A4 portrait</button>
+    </div>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <p id="saveErr" class="noprint" role="alert" hidden>Your changes could not be saved in this browser: its storage is full or blocked. Use <b>File → Export JSON</b> now to keep them.</p>
+  <p id="backupNote" class="noprint" role="status" hidden><span id="backupMsg"></span>
+    <button id="backupNow">Export JSON now</button><button id="backupLater">Remind me in a week</button></p>
+  <p id="syncNote" class="noprint" role="alert" hidden><span id="syncMsg"></span>
+    <button id="syncKeep" hidden>Keep mine</button><button id="syncLoad" hidden>Load the server's version</button><button id="syncOpen" hidden>Server…</button></p>
+  <div class="filters planonly noprint" id="filters">
+    <select id="fOwner" aria-label="Filter by owner"></select>
+    <select id="fStatus" aria-label="Filter by status"></select>
+    <select id="fTag" aria-label="Filter by tag"></select>
+    <label>From <input type="date" id="fFrom"></label>
+    <label>To <input type="date" id="fTo"></label>
+    <button id="fNext3">Next 3 months</button>
+    <button id="fClear">Clear filters</button>
+    <span class="cnt" id="fCount"></span>
+    <span class="sp"></span>
+    <button id="collapseAll">Collapse all</button>
+    <button id="expandAll">Expand all</button>
+  </div>
+  <div class="printonly planonly" id="filterNote"></div>
+  <div class="scroll planonly" id="scroll"></div>
+  <section id="report" hidden>
+    <div class="rcontrols noprint">
+      <label>As at<input type="date" id="rAsAt"></label>
+      <label>Look ahead<select id="rWeeks"><option value="4">4 weeks</option><option value="6">6 weeks</option><option value="8">8 weeks</option><option value="12">12 weeks</option></select></label>
+      <label>Last report<input type="date" id="rSince"></label>
+      <button id="rCsv">Export report CSV</button>
+    </div>
+    <div id="rBody"></div>
+  </section>
+</main>
+<dialog id="dlg"><form id="form" method="dialog"></form></dialog>
+
+<script>
+// Chrome gives every local file one shared storage area, so key the plan by this file's path.
+const OLD_KEY = 'programme-plan-v1';
+const KEY = OLD_KEY + ':' + location.pathname;
+const DAY = 864e5;
+const UI_KEY = 'programme-plan-ui-v1:' + location.pathname;   // which workstreams are collapsed: view state, kept out of the plan so it never counts as a change
+const BACKUP_KEY = 'programme-plan-backup-v1:' + location.pathname;   // not prefixed with OLD_KEY, so plan recovery ignores it
+const LEGACY_TEMPLATE_KEY = 'programme-plan-templates-v1';            // templates used to live here, shared by every copy of the file
+const SERVER_KEY = 'programme-plan-server-v1:' + location.pathname;   // server address, token and last saved version: kept out of the plan, so never exported
+const BACKUP_DAYS = 14, SNOOZE_DAYS = 7;
+const ZOOMS = { week: 20, month: 5, quarter: 1.6 };
+const COLORS = ['#2f5d8a', '#3f7d5a', '#a35d2a', '#7a4f9a', '#9a3f4f', '#4f7f8f', '#8a7a2f'];
+const STATUS = {
+  notstarted: { label: 'Not started', color: '#8a9099' },
+  ontrack:    { label: 'On track',    color: '#2e7d32' },
+  atrisk:     { label: 'At risk',     color: '#d97706' },
+  offtrack:   { label: 'Off track',   color: '#c62828' },
+  complete:   { label: 'Complete',    color: '#2f5d8a' },
+};
+const st = i => STATUS[i.status] || STATUS.notstarted;
+const pctOf = i => i.status === 'complete' ? 100 : (i.pct || 0);
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toT = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const fmt = t => new Date(t).toISOString().slice(0, 10);
+const todayStr = () => { const d = new Date(); return fmt(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
+const addDays = (s, n) => fmt(toT(s) + n * DAY);
+// '#rrggbb' -> [hue 0-360, saturation %, lightness %]
+function hsl(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l * 100];
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, d / (1 - Math.abs(2 * l - 1)) * 100, l * 100];
+}
+// Shade k of n around a workstream colour: earliest activity darkest, latest lightest, with a slight hue drift so neighbours are told apart.
+function tone([h, s, l], k, n) {
+  const t = n > 1 ? k / (n - 1) - 0.5 : 0;
+  return `${(h + t * 16 + 360) % 360} ${s}% ${Math.min(72, Math.max(22, l + t * 28))}%`;
+}
+const nice = s =>new Date(toT(s)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function sample() {
+  const t = todayStr();
+  const [a, b, c, d, e] = [uid(), uid(), uid(), uid(), uid()];
+  return {
+    name: 'New Programme', zoom: 'month',
+    workstreams: [
+      { id: uid(), name: 'Discovery', color: COLORS[0], items: [
+        { id: a, type: 'activity', name: 'Stakeholder interviews', start: addDays(t, -14), end: addDays(t, 13), notes: '', deps: [], status: 'ontrack', pct: 60, owner: 'Programme Manager' },
+        { id: b, type: 'activity', name: 'Current-state analysis', start: addDays(t, 7), end: addDays(t, 34), notes: '', deps: [], status: 'atrisk', pct: 0, owner: 'Business Analyst' },
+        { id: c, type: 'milestone', name: 'Discovery sign-off', start: addDays(t, 35), notes: '', deps: [a, b] },
+      ]},
+      { id: uid(), name: 'Delivery', color: COLORS[1], items: [
+        { id: d, type: 'activity', name: 'Build phase 1', start: addDays(t, 36), end: addDays(t, 90), notes: '', deps: [c] },
+        { id: e, type: 'milestone', name: 'Go-live', start: addDays(t, 100), notes: '', deps: [d] },
+      ]},
+    ],
+  };
+}
+
+function load() {
+  try {
+    let raw = localStorage.getItem(KEY);
+    if (raw === null && (raw = localStorage.getItem(OLD_KEY)) !== null) {
+      // One-time move of a plan saved before keys included the path; the first file opened claims it.
+      localStorage.setItem(KEY, raw);
+      localStorage.removeItem(OLD_KEY);
+    }
+    const s = JSON.parse(raw);
+    if (s && Array.isArray(s.workstreams)) {
+      const old = takeLegacyCollapsed(s), ui = loadUi();
+      collapsed = ui || new Set(old);
+      return withTemplates(s);
+    }
+  } catch {}
+  return null;
+}
+// Plans saved before templates were part of the plan have none; take any saved in the old shared place.
+function withTemplates(s) {
+  if (!Array.isArray(s.templates)) s.templates = legacyTemplates();
+  return s;
+}
+// Only templates that pass the same checks as an imported plan, so a damaged one can't block adding anything.
+function legacyTemplates() {
+  try {
+    const l = JSON.parse(localStorage.getItem(LEGACY_TEMPLATE_KEY));
+    return (Array.isArray(l) ? l : []).filter(t => { try { checkPlan({ workstreams: [], templates: [t] }); return true; } catch { return false; } });
+  } catch { return []; }
+}
+
+// Imported files are untrusted: every value that reaches the page markup or date maths must have the expected shape.
+const TAG = /^[^,\u0000-\u001f]{1,30}$/;
+const badTags = t => !(Array.isArray(t) && t.length <= 20 && t.every(x => typeof x === 'string' && x === x.trim() && TAG.test(x)));
+const ID = /^[\w-]{1,40}$/, DATE = /^\d{4}-\d{2}-\d{2}$/, COLOR = /^#[0-9a-f]{6}$/i;
+const is = (re, v) => typeof v === 'string' && re.test(v);
+const optStr = v => v == null || typeof v === 'string';
+function checkPlan(s) {
+  const bad = m => { throw new Error(m); };
+  if (!s || typeof s !== 'object' || !Array.isArray(s.workstreams)) bad('it has no list of workstreams');
+  if (!optStr(s.name)) bad('the programme name is not text');
+  s.workstreams.forEach((w, n) => {
+    const ws = typeof w?.name === 'string' ? `workstream "${w.name}"` : `workstream ${n + 1}`;
+    if (!w || typeof w !== 'object') bad(`${ws} is not valid`);
+    if (!is(ID, w.id)) bad(`${ws} has an invalid id`);
+    if (typeof w.name !== 'string') bad(`${ws} has no name`);
+    if (!is(COLOR, w.color)) bad(`${ws} has an invalid colour (expected #rrggbb)`);
+    if (!Array.isArray(w.items)) bad(`${ws} has no list of items`);
+    w.items.forEach((i, k) => {
+      const it = typeof i?.name === 'string' ? `"${i.name}" in ${ws}` : `item ${k + 1} in ${ws}`;
+      if (!i || typeof i !== 'object') bad(`${it} is not valid`);
+      if (!is(ID, i.id)) bad(`${it} has an invalid id`);
+      if (typeof i.name !== 'string') bad(`${it} has no name`);
+      if (i.type !== 'activity' && i.type !== 'milestone') bad(`${it} is neither an activity nor a milestone`);
+      if (!is(DATE, i.start)) bad(`${it} has an invalid start date (expected YYYY-MM-DD)`);
+      if (i.type === 'activity' && (!is(DATE, i.end) || i.end < i.start)) bad(`${it} has an invalid end date`);
+      if (i.status != null && !STATUS[i.status]) bad(`${it} has an unknown status`);
+      if (i.pct != null && !(typeof i.pct === 'number' && i.pct >= 0 && i.pct <= 100)) bad(`${it} has an invalid % complete`);
+      if (!optStr(i.owner) || !optStr(i.notes)) bad(`${it} has an owner or notes that are not text`);
+      if (i.tags != null && badTags(i.tags)) bad(`${it} has invalid tags (up to 20 labels of 1 to 30 characters, no commas)`);
+      if (i.deps != null && !(Array.isArray(i.deps) && i.deps.every(d => is(ID, d)))) bad(`${it} has invalid dependencies`);
+    });
+  });
+  if (s.templates != null) {
+    if (!Array.isArray(s.templates)) bad('the templates are not a list');
+    s.templates.forEach((t, n) => {
+      const tn = typeof t?.name === 'string' ? `template "${t.name}"` : `template ${n + 1}`;
+      if (!t || typeof t !== 'object') bad(`${tn} is not valid`);
+      if (!is(ID, t.id)) bad(`${tn} has an invalid id`);
+      if (typeof t.name !== 'string' || !t.name.trim()) bad(`${tn} has no name`);
+      if (!is(COLOR, t.color)) bad(`${tn} has an invalid colour (expected #rrggbb)`);
+      if (!Array.isArray(t.items)) bad(`${tn} has no list of items`);
+      const refs = new Set();
+      t.items.forEach((x, k) => {
+        const it = typeof x?.name === 'string' ? `"${x.name}" in ${tn}` : `item ${k + 1} in ${tn}`;
+        if (!x || typeof x !== 'object') bad(`${it} is not valid`);
+        if (!is(ID, x.ref) || refs.has(x.ref)) bad(`${it} has a missing or repeated ref`);
+        refs.add(x.ref);
+        if (typeof x.name !== 'string') bad(`${it} has no name`);
+        if (x.type !== 'activity' && x.type !== 'milestone') bad(`${it} is neither an activity nor a milestone`);
+        if (!Number.isInteger(x.offset) || x.offset < 0 || x.offset > 36500) bad(`${it} has an invalid offset`);
+        if (x.type === 'activity' && (!Number.isInteger(x.days) || x.days < 0 || x.days > 36500)) bad(`${it} has an invalid length (days)`);
+        if (!optStr(x.owner) || !optStr(x.notes)) bad(`${it} has an owner or notes that are not text`);
+        if (x.tags != null && badTags(x.tags)) bad(`${it} has invalid tags`);
+        if (x.deps != null && !(Array.isArray(x.deps) && x.deps.every(d => typeof d === 'string'))) bad(`${it} has invalid dependencies`);
+      });
+      t.items.forEach(x => (x.deps || []).forEach(d => refs.has(d) || bad(`"${x.name}" in ${tn} depends on "${d}", which is not in the template`)));
+    });
+    const dt = s.templates.find((x, n) => s.templates.findIndex(y => y.id === x.id) !== n);
+    if (dt) bad(`two templates use the id "${dt.id}"`);
+  }
+  // Ids must be unique, or edits and deletes can hit the wrong workstream or item.
+  const items = s.workstreams.flatMap(w => w.items);
+  const dup = list => list.find((x, n) => list.findIndex(y => y.id === x.id) !== n);
+  const dw = dup(s.workstreams), di = dup(items);
+  if (dw) bad(`two workstreams use the id "${dw.id}"`);
+  if (di) bad(`two items use the id "${di.id}"`);
+  const byId = new Map(items.map(x => [x.id, x]));
+  const visiting = new Set(), done = new Set();
+  const visit = x => {
+    if (done.has(x.id)) return;
+    if (visiting.has(x.id)) bad(`the dependencies loop back to "${x.name}"`);
+    visiting.add(x.id);
+    (x.deps || []).forEach(d => byId.has(d) && visit(byId.get(d)));
+    visiting.delete(x.id);
+    done.add(x.id);
+  };
+  items.forEach(visit);
+}
+// Collapsed workstreams are view state: kept in their own key, never in the plan, so toggling one is not a change to export.
+let collapsed = new Set();
+function loadUi() { try { const u = JSON.parse(localStorage.getItem(UI_KEY)); if (Array.isArray(u)) return new Set(u.filter(x => typeof x === 'string')); } catch {} return null; }
+function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify([...collapsed])); } catch {} }
+function setCollapsed(id, on) { on ? collapsed.add(id) : collapsed.delete(id); saveUi(); }
+// Plans saved before this kept "collapsed" in the plan: take it as the starting view state, then drop it from the plan.
+function takeLegacyCollapsed(s) {
+  const old = s.workstreams.filter(w => w && w.collapsed === true).map(w => w.id);
+  s.workstreams.forEach(w => { if (w && 'collapsed' in w) delete w.collapsed; });
+  return old;
+}
+function save() {
+  state.workstreams.forEach(w => delete w.collapsed);   // however it got there (an import, a pasted snippet)
+  try { localStorage.setItem(KEY, JSON.stringify(state)); $('#saveErr').hidden = true; }
+  catch { $('#saveErr').hidden = false; }
+  const b = backupInfo(), now = Date.now();
+  backupWrite({ first: b.first || now, changed: now });
+  checkBackup();
+  serverChanged();
+}
+
+/* ---------- backup reminder ---------- */
+// Remind to export when the plan has changed since the last export (or was never exported) and that has gone on for BACKUP_DAYS.
+// Times live under their own key, not in the plan, so exports and imports don't carry them.
+function backupInfo() { try { const b = JSON.parse(localStorage.getItem(BACKUP_KEY)); if (b && typeof b === 'object') return b; } catch {} return {}; }
+function backupWrite(patch) { try { localStorage.setItem(BACKUP_KEY, JSON.stringify({ ...backupInfo(), ...patch })); } catch {} }
+function backupDue(now = Date.now()) {
+  const b = backupInfo(), exported = +b.exported || 0, changed = +b.changed || 0, first = +b.first || 0;
+  if (!first || changed <= exported || now < (+b.snooze || 0)) return false;
+  if (!state.workstreams.some(w => w.items.length)) return false;
+  return now - (exported || first) >= BACKUP_DAYS * DAY;
+}
+function unexported() { const b = backupInfo(); return (+b.changed || 0) > (+b.exported || 0); }
+function checkBackup() {
+  $('#unexported').hidden = !unexported();
+  const due = backupDue();
+  $('#backupNote').hidden = !due;
+  if (!due) return;
+  const b = backupInfo(), days = Math.floor((Date.now() - (+b.exported || +b.first)) / DAY);
+  $('#backupMsg').textContent = b.exported ? `Your last backup was ${days} days ago and the plan has changed since.`
+    : `This plan has changed over ${days} days and has never been exported.`;
+  $('#backupMsg').textContent += ' Clearing browser data deletes the plan.';
+}
+function noteExport() { backupWrite({ exported: Date.now() }); checkBackup(); }
+$('#backupNow').onclick = () => $('#export').click();
+$('#backupLater').onclick = () => { backupWrite({ snooze: Date.now() + SNOOZE_DAYS * DAY }); checkBackup(); };
+
+// Plans saved by copies of this file at other paths: the usual cause is that this file was moved or renamed.
+function orphans() { return Object.keys(localStorage).filter(k => k.startsWith(OLD_KEY + ':') && k !== KEY); }
+function recover() {
+  for (const k of orphans()) {
+    let s;
+    try { s = JSON.parse(localStorage.getItem(k)); } catch { continue; }
+    if (!s || !Array.isArray(s.workstreams)) continue;
+    if (confirm(`No plan is saved for this file yet, but this browser has the plan "${s.name || 'Untitled'}", saved by the file at:\n${decodeURIComponent(k.slice(OLD_KEY.length + 1))}\n\nOpen a copy of it here? Cancel starts with example data.`)) return s;
+  }
+  return null;
+}
+
+let srv = loadServer();   // the linked server plan, or null
+const sync = { status: srv ? 'idle' : 'off', blocked: '', info: null, savedAt: 0, timer: 0, busy: false, retry: 0, seq: 0, mute: false };
+let state = load();
+if (!state) { state = withTemplates(recover() || sample()); save(); } // saving stops the recovery question repeating on every open
+const findWs = id => state.workstreams.find(w => w.id === id);
+const findItem = id => { for (const w of state.workstreams) { const i = w.items.find(x => x.id === id); if (i) return [w, i]; } return []; };
+const itemEnd = i => i.type === 'milestone' ? i.start : i.end;
+const allItems = () => state.workstreams.flatMap(w => w.items);
+const sorted = items => [...items].sort((a, b) => a.start.localeCompare(b.start) || itemEnd(a).localeCompare(itemEnd(b)));
+const removeDepRefs = ids => allItems().forEach(x => { if (x.deps) x.deps = x.deps.filter(d => !ids.includes(d)); });
+// Finish-to-start: an activity following an activity starts the next day; anything involving a milestone may share the day.
+function violates(predId, item) {
+  const [, p] = findItem(predId);
+  if (!p) return false;
+  const gap = p.type === 'activity' && item.type === 'activity' ? DAY : 0;
+  return toT(item.start) < toT(itemEnd(p)) + gap;
+}
+// Does item `fromId` depend, directly or indirectly, on `targetId`?
+function dependsOn(fromId, targetId, seen = new Set()) {
+  if (fromId === targetId) return true;
+  if (seen.has(fromId)) return false;
+  seen.add(fromId);
+  const [, x] = findItem(fromId);
+  return !!x && (x.deps || []).some(d => dependsOn(d, targetId, seen));
+}
+
+/* ---------- tags ---------- */
+const tagsOf = i => Array.isArray(i.tags) ? i.tags : [];
+// "a, B ,a" -> ["a", "B"]: trimmed, blanks dropped, repeats ignoring capitals dropped.
+function parseTags(text) {
+  const seen = new Set();
+  return String(text ?? '').split(',').map(t => t.trim()).filter(t => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+}
+const allTags = () => { const seen = new Map(); allItems().forEach(i => tagsOf(i).forEach(t => seen.has(t.toLowerCase()) || seen.set(t.toLowerCase(), t))); return [...seen.values()].sort((a, b) => a.localeCompare(b)); };
+
+/* ---------- filters (kept in memory only, not saved) ---------- */
+const NO_FILTER = { owner: '', status: '', tag: '', from: '', to: '' };
+const filt = { ...NO_FILTER };
+const filterOn = () => Object.values(filt).some(Boolean);
+function matches(i) {
+  if (filt.owner === '__none__' ? (i.owner || '').trim() : filt.owner && i.owner !== filt.owner) return false;
+  if (filt.status === 'open' ? i.status === 'complete' : filt.status && (STATUS[i.status] ? i.status : 'notstarted') !== filt.status) return false;
+  if (filt.tag === '__none__' ? tagsOf(i).length : filt.tag && !tagsOf(i).some(t => t.toLowerCase() === filt.tag.toLowerCase())) return false;
+  if (filt.from && itemEnd(i) < filt.from) return false;
+  if (filt.to && i.start > filt.to) return false;
+  return true;
+}
+
+function range(items) {
+  const ts = [toT(todayStr())];
+  if (filt.from) ts.push(toT(filt.from));
+  if (filt.to) ts.push(toT(filt.to));
+  items.forEach(i => ts.push(toT(i.start), toT(itemEnd(i))));
+  const a = new Date(Math.min(...ts)), b = new Date(Math.max(...ts));
+  return {
+    start: Date.UTC(a.getUTCFullYear(), a.getUTCMonth() - 1, 1),
+    end: Date.UTC(b.getUTCFullYear(), b.getUTCMonth() + 2, 1),
+  };
+}
+
+const pxPerDay = () => fitPx || ZOOMS[state.zoom] || ZOOMS.month;
+function render() {
+  $('#progName').value = state.name;
+  document.querySelectorAll('#zoom button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === state.zoom));
+  const px = pxPerDay();
+
+  const owners = [...new Set(allItems().map(i => (i.owner || '').trim()).filter(Boolean))].sort();
+  $('#fOwner').innerHTML = `<option value="">All owners</option>${owners.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__none__">No owner</option>`;
+  $('#fOwner').value = filt.owner;
+  if ($('#fOwner').value !== filt.owner) filt.owner = '';   // that owner no longer exists
+  $('#fTag').innerHTML = `<option value="">All tags</option>${allTags().map(t => `<option>${esc(t)}</option>`).join('')}<option value="__none__">No tags</option>`;
+  $('#fTag').value = filt.tag;
+  if ($('#fTag').value !== filt.tag) filt.tag = '';   // that tag no longer exists
+  $('#fStatus').value = filt.status; $('#fFrom').value = filt.from; $('#fTo').value = filt.to;
+
+  const visible = state.workstreams.map(w => [w, sorted(w.items.filter(matches))]).filter(([, its]) => its.length || !filterOn());
+  const shown = visible.reduce((n, [, its]) => n + its.length, 0);
+  $('#fCount').textContent = filterOn() ? `Showing ${shown} of ${allItems().length}` : '';
+  $('#filterNote').textContent = filterOn() ? 'Filtered: ' + [
+    filt.owner && 'owner ' + (filt.owner === '__none__' ? '(none)' : filt.owner),
+    filt.status && (filt.status === 'open' ? 'not complete' : STATUS[filt.status].label),
+    filt.tag && 'tag ' + (filt.tag === '__none__' ? '(none)' : filt.tag),
+    filt.from && 'from ' + nice(filt.from), filt.to && 'to ' + nice(filt.to),
+  ].filter(Boolean).join(' · ') : '';
+
+  const { start, end } = range(visible.flatMap(([, its]) => its));
+  const W = (end - start) / DAY * px;
+  const X = t => (t - start) / DAY * px;
+
+  let months = '', grid = '';
+  for (let t = start; t < end;) {
+    const d = new Date(t);
+    const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+    const mw = (next - t) / DAY * px, mon = d.toLocaleString('en', { month: 'short', timeZone: 'UTC' }), yy = String(d.getUTCFullYear()).slice(2);
+    // Shorten labels in narrow months (zoomed out or fitted to a page): "Jan 27" > "Jan" > "J"; January shows the year instead.
+    const lbl = mw >= 44 ? `${mon} ${yy}` : d.getUTCMonth() === 0 ? (mw >= 30 ? `'${yy}` : yy) : mw >= 30 ? mon : mon[0];
+    months += `<div class="m" style="left:${X(t)}px;width:${mw}px">${lbl}</div>`;
+    grid += `<div class="grid" style="left:calc(var(--label) + ${X(t)}px)"></div>`;
+    t = next;
+  }
+  // Shade Saturday + Sunday as one band each. Skipped when zoomed out so far that the bands would only add noise.
+  if (px >= 4) {
+    const first = start - DAY;   // so a Sunday on the first day is still covered
+    for (let t = first + ((6 - new Date(first).getUTCDay() + 7) % 7) * DAY; t < end; t += 7 * DAY) {
+      const a = Math.max(t, start), b = Math.min(t + 2 * DAY, end);
+      if (b > a) grid += `<div class="wkend" style="left:calc(var(--label) + ${X(a)}px);width:${(b - a) / DAY * px}px"></div>`;
+    }
+  }
+  const today = toT(todayStr());
+  const todayLine = `<div class="todayline" style="left:calc(var(--label) + ${X(today) + px / 2}px)"><span>Today</span></div>`;
+
+  let rows = '';
+  visible.forEach(([w, items]) => {
+    const wi = state.workstreams.indexOf(w);
+    // Shades follow date order over all the workstream's activities, so filtering doesn't change an activity's colour.
+    const acts = sorted(w.items).filter(i => i.type === 'activity'), base = hsl(w.color);
+    let span = '';
+    if (items.length) {
+      const s = Math.min(...items.map(i => toT(i.start)));
+      const e = Math.max(...items.map(i => toT(itemEnd(i))));
+      span = `<div class="span" style="left:${X(s)}px;width:${((e - s) / DAY + 1) * px}px;background:${w.color}"></div>`;
+    }
+    rows += `<div class="row ws" data-ws="${w.id}" style="--c:${esc(w.color)}">
+      <div class="label"><button class="chev" data-act="toggle" data-ws="${w.id}" aria-expanded="${!collapsed.has(w.id)}" title="${collapsed.has(w.id) ? 'Expand' : 'Collapse'}">${collapsed.has(w.id) ? '▸' : '▾'}</button><span class="sw"></span><span class="name" data-act="editws" data-ws="${w.id}" title="Edit workstream" tabindex="0" role="button">${esc(w.name)}${collapsed.has(w.id) ? ` <span class="cnt">(${items.length})</span>` : ''}</span>
+        <span class="tools">
+          <button data-act="up" data-ws="${w.id}" title="Move up" ${wi === 0 ? 'disabled' : ''}>↑</button>
+          <button data-act="down" data-ws="${w.id}" title="Move down" ${wi === state.workstreams.length - 1 ? 'disabled' : ''}>↓</button>
+          <button data-act="add" data-type="activity" data-ws="${w.id}" title="Add activity">+ Act</button>
+          <button data-act="add" data-type="milestone" data-ws="${w.id}" title="Add milestone">+ MS</button>
+        </span></div>
+      <div class="track" style="width:${W}px">${span}</div></div>`;
+    (collapsed.has(w.id) ? [] : items).forEach(i => {
+      const s = toT(i.start), e = toT(itemEnd(i));
+      const days = (e - s) / DAY + 1;
+      const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)} · ${days}d`;
+      const preds = (i.deps || []).map(d => findItem(d)[1]).filter(Boolean);
+      const late = preds.filter(p => violates(p.id, i));
+      const warn = late.length ? ` <span class="warn" title="${esc('Starts before ' + late.map(p => p.name).join(', ') + ' finishes')}">⚠</span>` : '';
+      const S = st(i), pct = pctOf(i);
+      const meta = [dates, i.type === 'activity' ? pct + '%' : '', i.owner, tagsOf(i).map(t => '#' + t).join(' ')].filter(Boolean).join(' · ');
+      const tip = esc(`${i.name}\n${S.label}${i.type === 'activity' ? ' · ' + pct + '% complete' : ''}${i.owner ? '\nOwner: ' + i.owner : ''}${tagsOf(i).length ? '\nTags: ' + tagsOf(i).join(', ') : ''}\n${dates}${preds.length ? '\nAfter: ' + preds.map(p => p.name).join(', ') : ''}${i.notes ? '\n\n' + i.notes : ''}`);
+      const mark = i.type === 'milestone'
+        ? `<div class="ms" data-mark="${i.id}" style="left:${X(s) + px / 2}px;background:${S.color}" title="${tip}"></div><div class="msname" style="left:${X(s) + px / 2 + 14}px">${esc(i.name)}</div>`
+        : (c => `<div class="bar" data-mark="${i.id}" style="left:${X(s)}px;width:${days * px}px;background:${S.color}55;border:2px solid hsl(${c})" title="${tip}"><div class="done" style="width:${pct}%;background:${S.color}"></div><span class="grip" data-grip="start"></span><span class="grip" data-grip="end"></span></div>`)(tone(base, acts.indexOf(i), acts.length));
+      rows += `<div class="row item" data-act="edit" data-id="${i.id}" data-ws="${w.id}" tabindex="0" role="button" aria-label="Edit ${esc(i.name)}">
+        <div class="label"><span class="nm"><span class="rag" style="background:${S.color}" title="${S.label}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</span><span class="dt">${esc(meta)}${warn}</span></div>
+        <div class="track" style="width:${W}px">${mark}</div></div>`;
+    });
+  });
+
+  $('#scroll').innerHTML = visible.length
+    ? `<div class="board" style="width:calc(var(--label) + ${W}px)">
+        <div class="row head"><div class="label">${esc(state.name)}</div><div class="track" style="width:${W}px">${months}</div></div>
+        ${grid}${today >= start && today < end ? todayLine : ''}${rows}<svg class="deps"></svg></div>`
+    : state.workstreams.length
+    ? `<div class="empty">Nothing matches these filters.<br><br><button data-act="clearf">Clear filters</button></div>`
+    : `<div class="empty">No workstreams yet.<br><br><button class="primary" data-act="addws">+ Add a workstream</button></div>`;
+  drawDeps();
+  return { start, px };
+}
+
+// Arrows from the end of each predecessor to the start of the item that depends on it.
+function drawDeps() {
+  const board = $('.board');
+  if (!board) return;
+  const svg = board.querySelector('svg.deps');
+  const b = board.getBoundingClientRect();
+  const marks = {};
+  board.querySelectorAll('[data-mark]').forEach(el => {
+    const r = el.getBoundingClientRect();
+    marks[el.dataset.mark] = { l: r.left - b.left, r: r.right - b.left, y: (r.top + r.bottom) / 2 - b.top,
+      rowBottom: el.closest('.row').getBoundingClientRect().bottom - b.top };
+  });
+  let paths = '';
+  allItems().forEach(i => (i.deps || []).forEach(pid => {
+    const p = marks[pid], s = marks[i.id];
+    if (!p || !s) return;
+    const x1 = p.r + 1, y1 = p.y, x2 = s.l - 1, y2 = s.y;
+    const d = x2 - x1 >= 14
+      ? `M${x1},${y1} H${x1 + 7} V${y2} H${x2}`
+      : `M${x1},${y1} h7 V${p.rowBottom} H${x2 - 10} V${y2} H${x2}`;   // successor starts before predecessor ends: route around
+    const bad = violates(pid, i);
+    paths += `<path d="${d}"${bad ? ' class="bad"' : ''} marker-end="url(#ah${bad ? 'Bad' : ''})"/>`;
+  }));
+  svg.setAttribute('width', board.offsetWidth);
+  svg.setAttribute('height', board.offsetHeight);
+  svg.innerHTML = `<defs>
+    <marker id="ah" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L8,4L0,8z" fill="#8a8f96" stroke="none"/></marker>
+    <marker id="ahBad" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L8,4L0,8z" fill="#b42318" stroke="none"/></marker>
+  </defs>${paths}`;
+}
+
+// Render, then put date t a third of the way across the visible timeline.
+function scrollToDate(t) {
+  const { start, px } = render();
+  const sc = $('#scroll');
+  const labelW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--label'));
+  sc.scrollLeft = Math.max(0, (t - start) / DAY * px - (sc.clientWidth - labelW) / 3);
+}
+function scrollToToday() { scrollToDate(toT(todayStr())); }
+
+// Show an item on the timeline: switch to the plan, clear filters that hide it, expand its workstream, scroll to it and highlight it.
+function revealItem(id) {
+  const [w, i] = findItem(id);
+  if (!i) return;
+  if (view !== 'plan') setView('plan');
+  if (!matches(i)) Object.assign(filt, NO_FILTER);
+  if (collapsed.has(w.id)) setCollapsed(w.id, false);
+  scrollToDate(toT(i.start));
+  const row = $(`#scroll .row.item[data-id="${id}"]`), sc = $('#scroll');
+  sc.scrollTop = Math.max(0, row.offsetTop - sc.clientHeight / 2);
+  sc.scrollIntoView({ block: 'nearest' });
+  row.classList.add('found');
+  row.focus({ preventScroll: true }); // Enter then opens it for editing
+}
+
+/* ---------- dialogs ---------- */
+const dlg = $('#dlg'), form = $('#form');
+
+function showErr(msg, good) { const e = form.querySelector('.err'); e.textContent = msg; e.style.color = good ? '#2e7d32' : ''; }
+function actions(canDelete) {
+  return `<p class="err"></p><div class="actions">${canDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}
+    <span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Save</button></div>`;
+}
+
+function openItem(wsId, item, type) {
+  const isNew = !item;
+  const t = todayStr();
+  item = item || { id: uid(), type, name: '', start: t, end: addDays(t, 13), notes: '' };
+  form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} <span id="tLabel">${item.type}</span></h2>
+    <label>Name<input name="name" required value="${esc(item.name)}"></label>
+    <div class="two">
+      <label>Type<select name="type"><option value="activity">Activity</option><option value="milestone">Milestone</option></select></label>
+      <label>Workstream<select name="ws">${state.workstreams.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="two">
+      <label><span id="sLabel">Start</span><input type="date" name="start" required value="${item.start}"></label>
+      <label id="endField">End<input type="date" name="end" value="${item.end || addDays(item.start, 13)}"></label>
+    </div>
+    <div class="two">
+      <label>Status<select name="status">${Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('')}</select></label>
+      <label id="pctField">% complete<input type="number" name="pct" min="0" max="100" step="5" value="${item.pct || 0}"></label>
+    </div>
+    <label>Owner<input name="owner" value="${esc(item.owner)}"></label>
+    <label>Tags (separate with commas)<input name="tags" list="tagList" maxlength="700" value="${esc(tagsOf(item).join(', '))}"><datalist id="tagList">${allTags().map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
+    <label>Depends on (must finish first)</label>
+    <div class="deplist">${depOptions(item)}</div><br>
+    <label>Notes<textarea name="notes">${esc(item.notes)}</textarea></label>${actions(!isNew)}`;
+  form.type.value = item.type;
+  form.ws.value = wsId;
+  form.status.value = STATUS[item.status] ? item.status : 'notstarted';
+  form.status.onchange = () => { if (form.status.value === 'complete') form.pct.value = 100; };
+  const syncType = () => {
+    const ms = form.type.value === 'milestone';
+    $('#endField').style.visibility = ms ? 'hidden' : '';
+    $('#pctField').style.visibility = ms ? 'hidden' : '';
+    $('#sLabel').textContent = ms ? 'Date' : 'Start';
+    $('#tLabel').textContent = form.type.value;
+  };
+  form.type.onchange = syncType; syncType();
+  form.start.onchange = () => { if (form.end.value < form.start.value) form.end.value = form.start.value; };
+
+  form.onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const v = Object.fromEntries(fd);
+    const deps = fd.getAll('deps');
+    if (!v.name.trim()) return showErr('Give it a name.');
+    if (v.type === 'activity' && (!v.end || v.end < v.start)) return showErr('End date must be on or after the start date.');
+    const tags = parseTags(v.tags);
+    if (tags.length > 20 || tags.some(t => !TAG.test(t))) return showErr('Use up to 20 tags of 1 to 30 characters each.');
+    const loop = deps.map(d => findItem(d)[1]).find(p => dependsOn(p.id, item.id));
+    if (loop) return showErr(`"${loop.name}" already depends on this, so that would make a loop.`);
+    const upd = { id: item.id, type: v.type, name: v.name.trim(), start: v.start, notes: v.notes, deps, status: v.status, owner: v.owner.trim() };
+    if (tags.length) upd.tags = tags;
+    if (v.type === 'activity') { upd.end = v.end; upd.pct = Math.min(100, Math.max(0, Math.round(+v.pct || 0))); }
+    const [oldWs] = findItem(item.id);
+    if (oldWs) oldWs.items = oldWs.items.filter(x => x.id !== item.id);
+    findWs(v.ws).items.push(upd);
+    commit();
+  };
+  const del = form.querySelector('[data-del]');
+  if (del) del.onclick = () => {
+    if (!confirm(`Delete "${item.name}"?`)) return;
+    const [w] = findItem(item.id);
+    w.items = w.items.filter(x => x.id !== item.id);
+    removeDepRefs([item.id]);
+    commit();
+  };
+  dlg.showModal();
+  form.name.focus();
+}
+
+function depOptions(item) {
+  const chosen = new Set(item.deps || []);
+  const html = state.workstreams.map(w => {
+    const its = w.items.filter(x => x.id !== item.id).sort((a, b) => a.start.localeCompare(b.start));
+    if (!its.length) return '';
+    return `<div class="dg">${esc(w.name)}</div>` + its.map(x =>
+      `<label class="ck"><input type="checkbox" name="deps" value="${x.id}"${chosen.has(x.id) ? ' checked' : ''}>${x.type === 'milestone' ? '◆ ' : ''}${esc(x.name)}<span>ends ${nice(itemEnd(x))}</span></label>`).join('');
+  }).join('');
+  return html || '<div class="dg">Nothing else to depend on yet.</div>';
+}
+
+function openWs(ws) {
+  const isNew = !ws;
+  ws = ws || { id: uid(), name: '', color: COLORS[state.workstreams.length % COLORS.length], items: [] };
+  form.innerHTML = `<h2>${isNew ? 'New' : 'Edit'} workstream</h2>
+    <label>Name<input name="name" required value="${esc(ws.name)}"></label>
+    <label>Colour<input type="color" name="color" value="${ws.color}"></label>
+    ${isNew ? '' : '<button type="button" data-json>Add items from JSON…</button> <button type="button" data-tpl>Save as template</button><p class="tpl-note">Keeps its items, with dates relative to the first one, so you can add it to any plan from File → Add from template.</p>'}${actions(!isNew)}`;
+  const jsonBtn = form.querySelector('[data-json]');
+  if (jsonBtn) jsonBtn.onclick = () => openSnippet(findWs(ws.id) || ws);
+  const tplBtn = form.querySelector('[data-tpl]');
+  if (tplBtn) tplBtn.onclick = () => {
+    saveTemplate(makeTemplate(findWs(ws.id) || ws));
+    showErr(`Saved as the template "${ws.name}".`, true);
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const name = form.name.value.trim();
+    if (!name) return showErr('Give it a name.');
+    const target = isNew ? ws : findWs(ws.id) || ws;   // state may have been reloaded from another tab while the form was open
+    target.name = name; target.color = form.color.value;
+    if (isNew) state.workstreams.push(ws);
+    commit();
+  };
+  const del = form.querySelector('[data-del]');
+  if (del) del.onclick = () => {
+    const n = ws.items.length;
+    if (!confirm(`Delete workstream "${ws.name}"${n ? ` and its ${n} item${n > 1 ? 's' : ''}` : ''}?`)) return;
+    state.workstreams = state.workstreams.filter(w => w.id !== ws.id);
+    removeDepRefs(ws.items.map(x => x.id));
+    commit();
+  };
+  dlg.showModal();
+  form.name.focus();
+}
+
+function commit() { save(); refresh(); dlg.close(); }
+
+form.addEventListener('click', e => { if (e.target.matches('[data-cancel]')) dlg.close(); });
+
+/* ---------- board interactions ---------- */
+$('#scroll').addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const { act, ws, id, type } = el.dataset;
+  const L = state.workstreams, i = L.findIndex(w => w.id === ws);
+  if (act === 'edit') { const [w, item] = findItem(id); openItem(w.id, item); }
+  else if (act === 'editws') openWs(findWs(ws));
+  else if (act === 'add') openItem(ws, null, type);
+  else if (act === 'addws') openWs();
+  else if (act === 'up' && i > 0) { [L[i - 1], L[i]] = [L[i], L[i - 1]]; save(); render(); }
+  else if (act === 'down' && i < L.length - 1) { [L[i + 1], L[i]] = [L[i], L[i + 1]]; save(); render(); }
+  else if (act === 'toggle') { setCollapsed(L[i].id, !collapsed.has(L[i].id)); render(); }
+  else if (act === 'clearf') { Object.assign(filt, NO_FILTER); refit(); }
+});
+
+// Drag a bar or diamond: left/right shifts its dates by whole days; dropping it on another workstream's rows moves it there.
+// Dragging a bar's end handle (grip) moves only that end, never below one day. Items stay in date order within a workstream,
+// so there is no reordering inside one. Dependents don't move.
+let justDragged = false;
+$('#scroll').addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-mark]');
+  if (!el || e.button !== 0) return;
+  const [from, item] = findItem(el.dataset.mark), px = pxPerDay();
+  // Resize when the press is within 8px of either end, measured on the outline so the border counts; the grip spans only show the cursor.
+  const r = el.getBoundingClientRect(), edge = Math.min(8, r.width / 3);
+  const grip = item.type !== 'activity' ? null : e.clientX - r.left < edge ? 'start' : r.right - e.clientX < edge ? 'end' : null;
+  const dt = el.closest('.row').querySelector('.dt'), left0 = parseFloat(el.style.left), width0 = parseFloat(el.style.width), x0 = e.clientX, y0 = e.clientY;
+  const len = (toT(itemEnd(item)) - toT(item.start)) / DAY + 1;
+  let days = 0, to = from, moved = false, start = item.start, end = item.end;
+  const wsAt = y => {
+    for (const r of $('#scroll').querySelectorAll('.row[data-ws]')) { const b = r.getBoundingClientRect(); if (y >= b.top && y < b.bottom) return findWs(r.dataset.ws); }
+    return to; // above or below the rows: keep the last workstream
+  };
+  const highlight = on => document.querySelectorAll(`#scroll .row[data-ws="${to.id}"]`).forEach(r => r.classList.toggle('droptarget', on));
+  e.preventDefault(); // no text selection while dragging
+  // Listen on the document, not the bar: the release must end the drag wherever it lands.
+  const onMove = ev => {
+    if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return; // small wobble is still a click
+    moved = true;
+    days = Math.round((ev.clientX - x0) / px);
+    if (grip === 'start') days = Math.min(days, len - 1);
+    if (grip === 'end') days = Math.max(days, 1 - len);
+    start = grip === 'end' ? item.start : addDays(item.start, days);
+    end = item.type === 'milestone' ? undefined : grip === 'start' ? item.end : addDays(item.end, days);
+    el.style.left = left0 + (grip === 'end' ? 0 : days * px) + 'px';
+    if (grip) el.style.width = width0 + (grip === 'end' ? days : -days) * px + 'px';
+    else { highlight(false); to = wsAt(ev.clientY); highlight(to !== from); } // resizing never changes workstream
+    dt.textContent = (end ? `${nice(start)} – ${nice(end)} · ${(toT(end) - toT(start)) / DAY + 1}d` : nice(start)) + (to !== from ? ' → ' + to.name : '');
+  };
+  const onEnd = ev => {
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', onEnd);
+    document.removeEventListener('pointercancel', onEnd);
+    if (!moved) return; // a click: let it open the edit form
+    justDragged = true; // swallow the click that follows the drag
+    setTimeout(() => { justDragged = false; });
+    if (ev.type === 'pointerup' && (days || to !== from)) {
+      item.start = start;
+      if (end) item.end = end;
+      if (to !== from) { from.items.splice(from.items.indexOf(item), 1); to.items.push(item); }
+      save();
+    }
+    render();
+  };
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onEnd);
+  document.addEventListener('pointercancel', onEnd);
+});
+$('#scroll').addEventListener('click', e => { if (justDragged) { justDragged = false; e.stopPropagation(); } }, true);
+
+$('#fStatus').innerHTML = '<option value="">All statuses</option><option value="open">Not complete</option>' +
+  Object.entries(STATUS).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');
+$('#filters').addEventListener('change', () => {
+  Object.assign(filt, { owner: $('#fOwner').value, status: $('#fStatus').value, tag: $('#fTag').value, from: $('#fFrom').value, to: $('#fTo').value });
+  refit();
+});
+$('#fNext3').onclick = () => { filt.from = todayStr(); filt.to = addDays(filt.from, 91); refit(); };
+$('#fClear').onclick = () => { Object.assign(filt, NO_FILTER); refit(); };
+const collapseAll = c => { state.workstreams.forEach(w => c ? collapsed.add(w.id) : collapsed.delete(w.id)); saveUi(); render(); };
+$('#collapseAll').onclick = () => collapseAll(true);
+$('#expandAll').onclick = () => collapseAll(false);
+// After a filter change: show the start of the chosen window, or today if none.
+function refit() { if (filt.from) { render(); $('#scroll').scrollLeft = 0; } else scrollToToday(); }
+
+/* ---------- views & highlight report ---------- */
+let view = 'plan';
+const rep = { asAt: '', weeks: 8, since: '' };
+function setView(v) {
+  view = v;
+  document.body.classList.toggle('reporting', v === 'report');
+  $('#report').hidden = v !== 'report';
+  document.querySelectorAll('#view button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  v === 'report' ? renderReport() : scrollToToday();
+}
+function refresh() { view === 'report' ? renderReport() : render(); }
+$('#view').addEventListener('click', e => { if (e.target.dataset.v) setView(e.target.dataset.v); });
+
+const dur = i => (toT(itemEnd(i)) - toT(i.start)) / DAY + 1;
+function reportData() {
+  const asAt = rep.asAt || todayStr(), since = rep.since || addDays(asAt, -28), ahead = addDays(asAt, rep.weeks * 7);
+  const all = state.workstreams.flatMap(w => w.items.map(i => ({ w, i }))).sort((a, b) => a.i.start.localeCompare(b.i.start));
+  const open = all.filter(x => x.i.status !== 'complete');
+  const why = i => [
+    i.status === 'offtrack' && 'Off track',
+    i.status === 'atrisk' && 'At risk',
+    itemEnd(i) < asAt && (i.type === 'milestone' ? 'Date has passed' : 'Past its end date'),
+    i.type === 'activity' && i.start < asAt && st(i) === STATUS.notstarted && 'Should have started',
+    (i.deps || []).some(d => violates(d, i)) && 'Starts before a predecessor ends',
+  ].filter(Boolean).join('; ');
+  // Fixed two-week window, whatever the look-ahead: open activities that end, and open milestones that fall, by two weeks after the as-at date.
+  // Open ones already past their date are included (as overdue); they are also under "Needs attention".
+  const soon = addDays(asAt, 14);
+  const days = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : null;
+  const late = n => `Overdue by ${-n} day${n === -1 ? '' : 's'}`;
+  const dueSoon = open.filter(x => itemEnd(x.i) <= soon)
+    .sort((a, b) => itemEnd(a.i).localeCompare(itemEnd(b.i)) || a.i.name.localeCompare(b.i.name))
+    .map(x => { const n = (toT(itemEnd(x.i)) - toT(asAt)) / DAY; return { ...x, why: n < 0 ? late(n) : `${x.i.type === 'milestone' ? 'Due' : 'Ends'} ${days(n)}` }; });
+  // Open activities that start in the same two weeks, plus ones that should already have started but haven't (not started, start date passed).
+  const startSoon = open.filter(x => x.i.type === 'activity' && (x.i.start >= asAt ? x.i.start <= soon : st(x.i) === STATUS.notstarted))
+    .sort((a, b) => a.i.start.localeCompare(b.i.start) || a.i.name.localeCompare(b.i.name))
+    .map(x => { const n = (toT(x.i.start) - toT(asAt)) / DAY; return { ...x, why: n < 0 ? `Late to start by ${-n} day${n === -1 ? '' : 's'}` : `Starts ${days(n)}` }; });
+  return { asAt, since, ahead, soon, all, sections: [
+    { title: `Activities to complete and milestones due in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: dueSoon },
+    { title: `Activities to start in the next 2 weeks (by ${nice(soon)})`, withWhy: true, whyLabel: 'When', rows: startSoon },
+    { title: 'Needs attention', withWhy: true, rows: open.map(x => ({ ...x, why: why(x.i) })).filter(x => x.why) },
+    { title: `Milestones due by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'milestone' && x.i.start >= asAt && x.i.start <= ahead) },
+    { title: `Activities starting by ${nice(ahead)}`, rows: open.filter(x => x.i.type === 'activity' && x.i.start >= asAt && x.i.start <= ahead) },
+    // shortcut: no completion date is recorded, so "completed since" means marked complete with an end date on/after the last report; upgrade with change history.
+    { title: `Completed since ${nice(since)}`, rows: all.filter(x => x.i.status === 'complete' && itemEnd(x.i) >= since) },
+  ]};
+}
+
+function reportTable(rows, withWhy, whyLabel = 'Why') {
+  if (!rows.length) return '<p class="none">None.</p>';
+  return `<div class="tw"><table><thead><tr><th>Item</th><th>Workstream</th><th>Dates</th><th>Status</th><th>Owner</th>${withWhy ? `<th>${whyLabel}</th>` : ''}</tr></thead><tbody>${rows.map(({ w, i, why }) => {
+    const S = st(i);
+    const dates = i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`;
+    return `<tr data-id="${i.id}" tabindex="0"><td>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}</td><td>${esc(w.name)}</td><td>${dates}</td>
+      <td><span class="rag" style="background:${S.color}"></span>${S.label}${i.type === 'activity' ? ' · ' + pctOf(i) + '%' : ''}</td><td>${esc(i.owner)}</td>${withWhy ? `<td>${esc(why)}</td>` : ''}</tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+function renderReport() {
+  $('#progName').value = state.name;
+  const d = reportData();
+  $('#rAsAt').value = d.asAt; $('#rSince').value = d.since; $('#rWeeks').value = String(rep.weeks);
+  const acts = d.all.filter(x => x.i.type === 'activity');
+  const totalDays = acts.reduce((n, x) => n + dur(x.i), 0);
+  const overall = totalDays ? Math.round(acts.reduce((n, x) => n + dur(x.i) * pctOf(x.i), 0) / totalDays) : 0;
+  const tiles = `<div class="tile"><b>${overall}%</b>complete, weighted by duration</div>` +
+    Object.values(STATUS).map(s => `<div class="tile"><b>${d.all.filter(x => st(x.i) === s).length}</b><span class="rag" style="background:${s.color}"></span>${s.label}</div>`).join('');
+  $('#rBody').innerHTML = `<h2>Highlight report</h2>
+    <p class="sub">As at ${nice(d.asAt)} · looking ahead to ${nice(d.ahead)} · changes since ${nice(d.since)}</p>
+    <div class="tiles">${tiles}</div>` +
+    d.sections.map(s => `<h3>${esc(s.title)} <span class="cnt">(${s.rows.length})</span></h3>${reportTable(s.rows, s.withWhy, s.whyLabel)}`).join('');
+}
+
+$('#report').addEventListener('change', e => {
+  if (!e.target.closest('.rcontrols')) return;
+  Object.assign(rep, { asAt: $('#rAsAt').value, weeks: +$('#rWeeks').value || 8, since: $('#rSince').value });
+  renderReport();
+});
+$('#rBody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (tr) { const [w, item] = findItem(tr.dataset.id); openItem(w.id, item); }
+});
+$('#rCsv').onclick = () => {
+  const d = reportData();
+  const rows = [['As at', 'Section', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Status', '% complete', 'Owner', 'Tags', 'Why / when', 'Notes']];
+  d.sections.forEach(s => s.rows.forEach(({ w, i, why }) => {
+    const act = i.type === 'activity';
+    rows.push([d.asAt, s.title, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '', st(i).label, act ? pctOf(i) : '', i.owner, tagsOf(i).join('; '), why || '', i.notes]);
+  }));
+  download(`-report-${d.asAt}.csv`, csvBlob(rows));
+};
+
+$('#progName').addEventListener('change', e => { state.name = e.target.value.trim() || 'Programme'; save(); refresh(); });
+$('#zoom').addEventListener('click', e => { if (e.target.dataset.z) { state.zoom = e.target.dataset.z; save(); scrollToToday(); } });
+$('#toToday').onclick = scrollToToday;
+$('#addWs').onclick = () => openWs();
+/* ---------- drop-down menus (native popovers: click outside or Esc closes them) ---------- */
+document.querySelectorAll('.menu').forEach(m => {
+  // Popovers open centred by default; place each under its button, right-aligned, kept on screen.
+  m.addEventListener('toggle', e => {
+    if (e.newState !== 'open') return;
+    const b = $(`[popovertarget="${m.id}"]`).getBoundingClientRect();
+    m.style.top = b.bottom + 4 + 'px';
+    m.style.left = Math.max(8, Math.min(b.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+  });
+  m.addEventListener('click', e => { if (e.target.closest('button')) m.hidePopover(); });
+});
+// Print items run after the menu has closed (setTimeout), so the open menu isn't caught in the printout.
+document.querySelectorAll('[data-print]').forEach(b => b.onclick = () => { printFit = b.dataset.print; setTimeout(() => window.print()); });
+
+/* ---------- print: optional fit-to-width ---------- */
+// Usable A4 width in CSS px (96/inch) with 10mm margins each side.
+const PAGE_W = { landscape: 277 / 25.4 * 96, portrait: 190 / 25.4 * 96 };
+// printFit is set by the Print menu for one print only; Ctrl+P prints at actual size.
+let printFit = '', fitPx = null, savedScroll = 0;
+// Redraw the plan with a day width that fills the page, then restore afterwards.
+addEventListener('beforeprint', () => {
+  const fit = printFit;
+  if (view !== 'plan' || !PAGE_W[fit]) return;
+  savedScroll = $('#scroll').scrollLeft;
+  const labelW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--label'));
+  const visibleItems = state.workstreams.flatMap(w => w.items.filter(matches));
+  const { start, end } = range(visibleItems);
+  fitPx = (PAGE_W[fit] - labelW - 4) / ((end - start) / DAY);
+  $('#pageSize').textContent = `@page{size:A4 ${fit};margin:10mm}`;
+  render();
+});
+addEventListener('afterprint', () => {
+  printFit = '';
+  if (fitPx === null) return;
+  fitPx = null;
+  $('#pageSize').textContent = '';
+  render();
+  $('#scroll').scrollLeft = savedScroll;
+});
+
+function download(ext, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = ((state.name || 'programme').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'programme') + ext;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+$('#export').onclick = () => { download('.json', new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })); noteExport(); };
+
+// Quote every cell; prefix a leading = + - @ so Excel doesn't run it as a formula.
+const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+// BOM so Excel reads it as UTF-8
+const csvBlob = rows => new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' });
+$('#exportCsv').onclick = () => {
+  const rows = [['Programme', 'Workstream', 'Type', 'Name', 'Start', 'End', 'Days', 'Status', '% complete', 'Owner', 'Tags', 'Depends on', 'Starts before predecessor ends', 'Notes']];
+  state.workstreams.forEach(w => sorted(w.items).forEach(i => {
+    const preds = (i.deps || []).map(d => findItem(d)[1]).filter(Boolean);
+    const act = i.type === 'activity';
+    rows.push([state.name, w.name, act ? 'Activity' : 'Milestone', i.name, i.start, act ? i.end : '',
+      act ? (toT(i.end) - toT(i.start)) / DAY + 1 : '', st(i).label, act ? pctOf(i) : '', i.owner,
+      tagsOf(i).join('; '), preds.map(p => p.name).join('; '), preds.some(p => violates(p.id, i)) ? 'Yes' : '', i.notes]);
+  }));
+  download('.csv', csvBlob(rows));
+};
+$('#newProg').onclick = () => {
+  if (!confirm('Start a new, empty programme?\n\nThis replaces the current plan in this browser and cannot be undone. Cancel and use File → Export JSON first if you want to keep it.' + serverReplaceNote())) return;
+  state = { name: 'New Programme', zoom: state.zoom, workstreams: [], templates: state.templates };   // templates are for reuse, so they stay
+  save(); refresh();
+  $('#progName').select();
+};
+$('#legend').innerHTML = Object.values(STATUS).map(s => `<span><span class="rag" style="background:${s.color}"></span>${s.label}</span>`).join('');
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const s = JSON.parse(await f.text());
+    checkPlan(s);
+    if (!confirm(`Replace the current plan with "${s.name || f.name}"?` + serverReplaceNote())) return;
+    state = withTemplates(s); save(); noteExport();   // the file it came from is a copy
+    view === 'report' ? renderReport() : scrollToToday();
+  } catch (err) { alert('Could not import that file: ' + err.message); }
+};
+
+/* ---------- Add from JSON: merge a snippet (format documented in the comment at the top of this file) ---------- */
+// Returns a copy of the plan with the snippet merged in; throws with a readable message if anything is wrong.
+// With `target` (a workstream id) the snippet is just the items to add to that workstream: a list, or { "items": [ … ] }.
+function mergeSnippet(snip, target) {
+  const bad = m => { throw new Error(m); };
+  const next = JSON.parse(JSON.stringify(state));
+  if (target) {
+    const tw = next.workstreams.find(x => x.id === target);
+    if (!tw) bad('That workstream no longer exists.');
+    const items = Array.isArray(snip) ? snip : snip && typeof snip === 'object' && !('workstreams' in snip) ? snip.items : null;
+    if (!Array.isArray(items)) bad('Expected a list of items like [ { "type": "activity", … } ], or { "items": [ … ] }. To add whole workstreams, use File → Add from JSON.');
+    snip = { workstreams: [{ name: tw.name, items }] };
+  }
+  if (!snip || typeof snip !== 'object' || !Array.isArray(snip.workstreams)) bad('Expected an object like { "workstreams": [ … ] }.');
+  const added = [], localIds = new Map();
+  let newWs = 0;
+  snip.workstreams.forEach((sw, n) => {
+    if (!sw || typeof sw.name !== 'string' || !sw.name.trim()) bad(`Workstream ${n + 1} needs a "name".`);
+    const key = sw.name.trim().toLowerCase();
+    let w = target ? next.workstreams.find(x => x.id === target) : next.workstreams.find(x => x.name.trim().toLowerCase() === key);
+    if (!w) {
+      w = { id: uid(), name: sw.name.trim(), color: sw.color ?? COLORS[next.workstreams.length % COLORS.length], items: [] };
+      next.workstreams.push(w);
+      newWs++;
+    }
+    if (sw.items != null && !Array.isArray(sw.items)) bad(`"items" in workstream "${sw.name}" must be a list.`);
+    (sw.items || []).forEach((si, k) => {
+      if (!si || typeof si !== 'object' || typeof si.name !== 'string' || !si.name.trim()) bad(`Item ${k + 1} in workstream "${sw.name}" needs a "name".`);
+      const item = { id: uid(), type: si.type, name: si.name.trim(), start: si.start, notes: si.notes ?? '', deps: [] };
+      if (si.type === 'activity') item.end = si.end;
+      for (const f of ['status', 'pct', 'owner', 'tags']) if (si[f] != null) item[f] = si[f];
+      if (si.id != null) {
+        if (localIds.has(String(si.id))) bad(`Two items in the snippet use the id "${si.id}".`);
+        localIds.set(String(si.id), item.id);
+      }
+      w.items.push(item);
+      added.push([item, si.dependsOn ?? si.deps]);
+    });
+  });
+
+  const existing = state.workstreams.flatMap(w => w.items);
+  const one = (list, d) => {
+    if (list.length > 1) bad(`More than one item is named "${d}"; use an id instead.`);
+    return list[0]?.id;
+  };
+  added.forEach(([item, deps]) => {
+    if (deps == null) return;
+    if (!Array.isArray(deps)) bad(`"dependsOn" of "${item.name}" must be a list.`);
+    item.deps = deps.map(d => {
+      if (typeof d !== 'string') bad(`"dependsOn" of "${item.name}" must contain text.`);
+      return localIds.get(d) ?? existing.find(x => x.id === d)?.id
+        ?? one(added.map(([x]) => x).filter(x => x.name === d), d)
+        ?? one(existing.filter(x => x.name === d), d)
+        ?? bad(`"${item.name}" depends on "${d}", which isn't in the snippet or the plan.`);
+    });
+  });
+
+  checkPlan(next); // also refuses dependency loops
+  return { next, items: added.length, newWs };
+}
+
+// With a workstream: add activities and milestones to that workstream only.
+function openSnippet(ws) {
+  form.innerHTML = ws ? `<h2>Add items to ${esc(ws.name)}</h2>
+    <label>Paste a JSON list of activities and milestones. They are always added as new, to this workstream. The format is described in a comment at the top of this file.
+      <textarea name="json" rows="12" spellcheck="false" style="font:12px ui-monospace,monospace"
+        placeholder='[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"},{"type":"milestone","name":"Pilot complete","start":"2027-03-31"}]'></textarea></label>`
+    : `<h2>Add from JSON</h2>
+    <label>Paste JSON. Workstreams are matched by name; items are always added as new. The format is described in a comment at the top of this file.
+      <textarea name="json" rows="12" spellcheck="false" style="font:12px ui-monospace,monospace"
+        placeholder='{"workstreams":[{"name":"Delivery","items":[{"type":"activity","name":"Pilot","start":"2027-02-01","end":"2027-03-31"}]}]}'></textarea></label>`;
+  form.insertAdjacentHTML('beforeend', `
+    <label>…or load a .json file<input type="file" name="snipFile" accept=".json,application/json"></label>
+    <p class="err"></p>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to ${ws ? 'workstream' : 'plan'}</button></div>`);
+  form.snipFile.onchange = async e => { const f = e.target.files[0]; if (f) form.json.value = await f.text(); };
+  form.onsubmit = e => {
+    e.preventDefault();
+    let snip, r;
+    try { snip = JSON.parse(form.json.value); } catch (err) { return showErr('That isn\'t valid JSON: ' + err.message); }
+    try { r = mergeSnippet(snip, ws?.id); } catch (err) { return showErr(err.message); }
+    state = r.next;
+    save(); refresh();
+    form.innerHTML = `<h2>Added</h2><p>${r.items} item${r.items === 1 ? '' : 's'} added${ws ? ` to ${esc(ws.name)}` : ''}${r.newWs ? `, in ${r.newWs} new workstream${r.newWs === 1 ? '' : 's'}` : ''}.</p>
+      <div class="actions"><span class="sp"></span><button class="primary" data-cancel>Done</button></div>`;
+    form.onsubmit = ev => { ev.preventDefault(); dlg.close(); };
+  };
+  dlg.showModal();
+  form.json.focus();
+}
+$('#addJson').onclick = () => openSnippet();
+
+/* ---------- server sync ---------- */
+// Optional: keep a copy of the plan on a Programme Plan server (see server/README.md) and autosave to it.
+// This browser's copy is always written first, so an unreachable server never loses a change.
+// The address, token and last saved version are kept under SERVER_KEY, not in the plan, so they never travel in an
+// export and saving to the server is not a change to the plan. Autosave stops, and asks, if the server has moved on.
+const SYNC_DELAY = 4000;                  // quiet time after an edit before it is sent
+const SYNC_RETRY = [15, 30, 60, 120];     // seconds between tries while the server is unreachable
+
+function loadServer() {
+  try {
+    const r = JSON.parse(localStorage.getItem(SERVER_KEY));
+    if (r && typeof r.url === 'string' && typeof r.token === 'string' && typeof r.planId === 'string' && Number.isInteger(r.version) && r.version > 0)
+      return { url: r.url, token: r.token, planId: r.planId, planName: String(r.planName ?? ''), syncedName: typeof r.syncedName === 'string' ? r.syncedName : null, version: r.version, dirty: !!r.dirty };
+  } catch {}
+  return null;
+}
+function persistServer() { try { srv ? localStorage.setItem(SERVER_KEY, JSON.stringify(srv)) : localStorage.removeItem(SERVER_KEY); } catch {} }
+function serverReplaceNote() { return srv ? '\n\nThe plan on the server is replaced too, as a new version, so the earlier one stays in its history.' : ''; }
+
+// "192.168.1.20:8090" or "plan.example.com" or "https://plan.example.com/api" -> "http://192.168.1.20:8090" etc.
+function serverBase(input) {
+  let s = String(input ?? '').trim();
+  if (!s) throw new Error('Enter the server address.');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:|\/|$)/i.test(s) ? 'http://' : 'https://') + s;
+  let u;
+  try { u = new URL(s); } catch { throw new Error('That is not a valid address.'); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('The address must start with http:// or https://.');
+  if (u.username || u.password) throw new Error('Leave any username or password out of the address; use the token.');
+  return u.origin + u.pathname.replace(/\/+$/, '').replace(/\/api$/i, '');
+}
+function serverToken(input) {
+  const t = String(input ?? '').trim();
+  if (!t) throw new Error('Enter the token.');
+  if (!/^[\x21-\x7e]+$/.test(t)) throw new Error('That token has characters a token never has. Copy it again.');
+  return t;
+}
+
+// One request to the server. Resolves with {status, ok, data, etag}; rejects with err.offline = true when it cannot be reached.
+async function serverCall(conf, method, path, body, headers) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+  let r;
+  try {
+    r = await fetch(conf.url + path, {
+      method, body, credentials: 'omit', cache: 'no-store', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + conf.token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    });
+  } catch {
+    const err = new Error('The server cannot be reached.');
+    err.offline = true;
+    throw err;
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = await r.json(); } catch {}
+  return { status: r.status, ok: r.ok, data, etag: r.headers.get('ETag') };
+}
+const serverMsg = r => r.data?.error?.message || `HTTP ${r.status}`;
+// An https page may not call a plain http server, except one on this computer (localhost, 127.x, ::1), which Chrome and Firefox allow.
+function blocksMixedContent(pageProtocol, url) {
+  if (pageProtocol !== 'https:' || !url.startsWith('http:')) return false;
+  const h = new URL(url).hostname;
+  return !(h === 'localhost' || h.endsWith('.localhost') || /^127(\.\d{1,3}){3}$/.test(h) || h === '[::1]');
+}
+function unreachableHelp(conf) {
+  let m = `Could not reach ${conf.url}. Check the address (including the port) and that the server is running.`;
+  if (blocksMixedContent(location.protocol, conf.url)) m += ' This page is https, so the browser blocks a plain http server; use an https address.';
+  else if (location.protocol === 'https:' && !blocksMixedContent(location.protocol, conf.url) && /^http:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:|\/|$)/.test(conf.url)) m += ' If the browser asks to allow access to devices on your local network, allow it.';
+  m += location.protocol === 'file:'
+    ? ' The server must allow pages opened from a file: its CORS_ORIGINS must include null (or file:// in some browsers).'
+    : ` The server must allow this page: its CORS_ORIGINS must include ${location.origin}.`;
+  return m;
+}
+
+// Test an address and token. Resolves with {conf, user, plans}; throws an Error whose message can be shown as is.
+async function serverConnect(urlIn, tokenIn) {
+  const conf = { url: serverBase(urlIn), token: serverToken(tokenIn) };
+  let me, list;
+  try { me = await serverCall(conf, 'GET', '/api/me'); } catch (e) { throw new Error(e.offline ? unreachableHelp(conf) : e.message); }
+  if (me.status === 401) throw new Error('The server rejected that token. It may be wrong, revoked or expired.');
+  if (!me.ok || typeof me.data?.email !== 'string') throw new Error(`That does not look like a Programme Plan server (${serverMsg(me)}).`);
+  try { list = await serverCall(conf, 'GET', '/api/plans'); } catch (e) { throw new Error(e.offline ? unreachableHelp(conf) : e.message); }
+  if (!list.ok || !Array.isArray(list.data?.plans)) throw new Error(`The server did not list its plans (${serverMsg(list)}).`);
+  return { conf, user: me.data, plans: list.data.plans };
+}
+
+function setLink(r) {
+  srv = r;
+  sync.blocked = ''; sync.info = null; sync.retry = 0; sync.seq = 0;
+  persistServer();
+  setSync('saved');
+}
+// Store the current plan as a new plan on the server and start autosaving to it.
+async function serverLinkNew(conf) {
+  let r;
+  try { r = await serverCall(conf, 'POST', '/api/plans', JSON.stringify({ name: state.name || 'Programme', blob: state, note: 'Uploaded from the browser' })); }
+  catch (e) { throw new Error(e.offline ? unreachableHelp(conf) : e.message); }
+  if (r.status !== 201 || typeof r.data?.id !== 'string' || !Number.isInteger(r.data.version)) throw new Error('The server did not store the plan: ' + serverMsg(r));
+  setLink({ ...conf, planId: r.data.id, planName: String(r.data.name ?? ''), syncedName: curName(), version: r.data.version, dirty: false });
+}
+// Fetch a plan from the server, check it like any imported file, and return it without changing anything.
+async function serverFetchPlan(conf, id) {
+  let r;
+  try { r = await serverCall(conf, 'GET', '/api/plans/' + encodeURIComponent(id)); } catch (e) { throw new Error(e.offline ? unreachableHelp(conf) : e.message); }
+  if (!r.ok || !r.data || !Number.isInteger(r.data.version)) throw new Error('The server did not return the plan: ' + serverMsg(r));
+  try { checkPlan(r.data.blob); } catch (e) { throw new Error('The server\'s copy is not a valid plan: ' + e.message); }
+  return r.data;
+}
+// Replace the plan in this browser with one from the server and link to it.
+function adoptServerPlan(conf, d) {
+  setLink({ ...conf, planId: d.id, planName: String(d.name ?? ''), syncedName: String(d.blob.name ?? ''), version: d.version, dirty: false });   // the server's plan name is left alone until the programme is renamed here
+  state = withTemplates(d.blob);
+  sync.mute = true;   // it came from the server, so it is not sent back
+  try { save(); } finally { sync.mute = false; }
+  refresh();
+}
+
+/* autosave */
+function serverChanged() {
+  if (!srv || sync.mute) return;
+  srv.dirty = true; sync.seq++;
+  persistServer();
+  if (!sync.blocked) { clearTimeout(sync.timer); sync.timer = setTimeout(syncNow, SYNC_DELAY); }
+  updateSyncUi();
+}
+function setSync(status) { sync.status = status; updateSyncUi(); }
+function block(kind, info) { sync.blocked = kind; sync.info = info || null; setSync(kind); }
+function retryLater() { clearTimeout(sync.timer); sync.retry = Math.min(sync.retry + 1, SYNC_RETRY.length); sync.timer = setTimeout(syncKick, SYNC_RETRY[sync.retry - 1] * 1000); }
+
+// The programme name here, and whether it has changed since the server's plan name was last set from it.
+// (The name inside the plan is saved with the plan itself; the server also keeps a name of its own, for its plan list.)
+const curName = () => String(state.name ?? '');
+const nameDiffers = () => !!srv && srv.syncedName !== null && curName() !== '' && curName() !== srv.syncedName;
+
+// Send the plan if it has changed since the last save, then the new programme name if it was renamed.
+// One request at a time; edits made meanwhile go in the next round.
+async function syncNow() {
+  clearTimeout(sync.timer);
+  if (!srv || sync.busy || sync.blocked || !(srv.dirty || nameDiffers())) return;
+  sync.busy = true; setSync('saving');
+  const seq = sync.seq;
+  try {
+    let saved = true;
+    if (srv.dirty) {
+      const r = await serverCall(srv, 'PUT', '/api/plans/' + encodeURIComponent(srv.planId), `{"blob":${JSON.stringify(state)},"note":"Autosave"}`, { 'If-Match': `"${srv.version}"` });
+      if (r.ok && Number.isInteger(r.data?.version)) {
+        srv.version = r.data.version;
+        if (sync.seq === seq) srv.dirty = false;
+        persistServer();
+      } else {
+        saved = false;
+        if (r.status === 409) {
+          const e = r.data?.error || {};
+          block('conflict', { current: e.current_version, by: e.saved_by, at: e.saved_at });
+        } else if (!blockFor(r)) throw new Error('server');   // 5xx, 429
+      }
+    }
+    if (saved && nameDiffers()) saved = await syncName();
+    if (saved) { sync.retry = 0; sync.savedAt = Date.now(); setSync('saved'); }
+  } catch { setSync('offline'); retryLater(); }
+  finally { sync.busy = false; }
+  if (srv && (srv.dirty || nameDiffers()) && !sync.blocked && sync.status === 'saved') sync.timer = setTimeout(syncNow, 500);   // edited while saving
+}
+// Rename the plan on the server to match the programme name. Resolves true when done (or when the server won't take the name).
+async function syncName() {
+  const name = curName();
+  const r = await serverCall(srv, 'PATCH', '/api/plans/' + encodeURIComponent(srv.planId), JSON.stringify({ name }));
+  if (r.ok) { srv.syncedName = name; srv.planName = String(r.data?.name ?? name); persistServer(); return true; }
+  if (r.status === 422) { srv.syncedName = name; persistServer(); return true; }   // a name the server refuses must not hold up saving the plan
+  if (blockFor(r)) return false;
+  throw new Error('server');
+}
+// Pause autosave for a reply that needs the user; returns false for anything else.
+function blockFor(r) {
+  if (r.status === 401) block('auth');
+  else if (r.status === 404) block('missing');
+  else if (r.status === 403) block('readonly');
+  else if (r.status === 413 || r.status === 422) block('rejected', { message: serverMsg(r) });
+  else return false;
+  return true;
+}
+// On start, and when the browser comes back online: send what is waiting, or check the server has not moved on.
+function syncKick() {
+  if (!srv || sync.busy || sync.blocked) return;
+  if (srv.dirty || nameDiffers()) return syncNow();
+  return syncCheck();
+}
+async function syncCheck() {
+  sync.busy = true;
+  try {
+    const r = await serverCall(srv, 'GET', '/api/plans');
+    if (r.status === 401) return block('auth');
+    const p = Array.isArray(r.data?.plans) && r.data.plans.find(x => x.id === srv.planId);
+    if (!r.ok) { setSync('offline'); retryLater(); }
+    else if (!p) block('missing');
+    else if (p.version > srv.version) block('conflict', { current: p.version, by: p.updated_by, at: p.updated_at });
+    else { sync.retry = 0; setSync('saved'); }
+  } catch { setSync('offline'); retryLater(); }
+  finally { sync.busy = false; }
+}
+addEventListener('online', () => syncKick());
+
+// Conflict choices. Keep mine: save on top of the server's version, as a new version (nothing is deleted there).
+function syncKeepMine() {
+  if (!srv || sync.blocked !== 'conflict' || !Number.isInteger(sync.info?.current)) return;
+  srv.version = sync.info.current; srv.dirty = true;
+  sync.blocked = ''; sync.info = null;
+  persistServer();
+  return syncNow();
+}
+async function syncLoadServer() {
+  if (!srv) return;
+  if (!confirm('Replace the plan in this browser with the server\'s version?\n\nChanges made here since the last save to the server are lost.')) return;
+  try { adoptServerPlan(srv, await serverFetchPlan(srv, srv.planId)); }
+  catch (e) { $('#syncMsg').textContent = e.message; }
+}
+$('#syncKeep').onclick = () => syncKeepMine();
+$('#syncLoad').onclick = () => syncLoadServer();
+$('#syncOpen').onclick = () => openServer();
+$('#sync').onclick = () => openServer();
+$('#serverBtn').onclick = () => openServer();
+
+/* status icon and banner */
+const SYNC_ICON = {
+  saved: '<path d="M9.5 14l2 2 3.5-4"/>', saving: '<path d="M12 17v-5m-2.2 2.2L12 12l2.2 2.2"/>', offline: '<path d="M5 5l14 14"/>',
+  problem: '<path d="M12 11v3.2m0 2.4v.01"/>',
+};
+function syncText() {
+  const when = sync.savedAt ? ' ' + new Date(sync.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  return ({
+    idle: 'Server: checking…', saving: 'Server: saving…', saved: 'Server: saved' + (srv?.dirty ? ' (changes waiting)' : when),
+    offline: 'Server: unreachable. Changes are kept in this browser and will be sent when it is back.',
+    conflict: 'Server: has a newer version. Autosave is paused.', auth: 'Server: the token was rejected. Autosave is paused.',
+    missing: 'Server: this plan is no longer there. Autosave is paused.', readonly: 'Server: you can no longer edit this plan. Autosave is paused.',
+    rejected: 'Server: refused the plan. Autosave is paused.',
+  })[sync.status] || 'Server';
+}
+function updateSyncUi() {
+  const b = $('#sync'), note = $('#syncNote');
+  b.hidden = !srv;
+  if (!srv) { note.hidden = true; return; }
+  const glyph = SYNC_ICON[sync.status] || SYNC_ICON[['idle', 'saving'].includes(sync.status) ? 'saving' : 'problem'];
+  b.dataset.state = sync.status;
+  b.title = syncText();
+  b.setAttribute('aria-label', syncText());
+  b.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 19h11a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.6 4.7 4.7 0 0 0 6.5 19z"/>${glyph}</svg>`;
+
+  const k = sync.blocked, i = sync.info || {};
+  note.hidden = !k;
+  if (!k) return;
+  const by = i.by ? ` by ${i.by}` : '', at = i.at && !isNaN(Date.parse(i.at)) ? ` on ${new Date(i.at).toLocaleString()}` : '';
+  $('#syncMsg').textContent = ({
+    conflict: `The server has a newer version of this plan (version ${i.current}, saved${by}${at}). Autosave is paused so nothing is overwritten. Your changes are safe in this browser.`,
+    auth: 'The server rejected the saved token, so autosave is paused. Your changes are safe in this browser.',
+    missing: 'This plan is no longer on the server, so autosave is paused. Your changes are safe in this browser.',
+    readonly: 'You can no longer edit this plan on the server, so autosave is paused. Your changes are safe in this browser.',
+    rejected: `The server refused the plan (${i.message || 'it was not accepted'}), so autosave is paused. Your changes are safe in this browser.`,
+  })[k];
+  $('#syncKeep').hidden = $('#syncLoad').hidden = k !== 'conflict';
+  $('#syncOpen').hidden = k === 'conflict';
+}
+
+/* the Server dialog */
+function openServer() { srv ? openServerLinked() : openServerConnect(); }
+
+function openServerConnect() {
+  form.innerHTML = `<h2>Server</h2>
+    <p class="tpl-note">Keep a copy of this plan on a Programme Plan server, and save to it automatically. This browser keeps its own copy too, so nothing is lost if the server goes offline.</p>
+    <label>Server address<input name="url" placeholder="https://plan.example.com or 192.168.1.20:8090" autocomplete="off" spellcheck="false"></label>
+    <label>Token<input name="token" type="password" placeholder="pp_…" autocomplete="off" spellcheck="false"></label>
+    <p class="tpl-note">Ask whoever runs the server for a token (<code>planserver token create</code>). It is kept in this browser, unencrypted, like the plan itself.</p>
+    <p class="err"></p>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Connect</button></div>`;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const go = form.querySelector('button.primary');
+    go.disabled = true; showErr('Connecting…', true);
+    try { openServerChoose(await serverConnect(form.url.value, form.token.value)); }
+    catch (err) { showErr(err.message); go.disabled = false; }
+  };
+  dlg.showModal();
+  form.url.focus();
+}
+
+function openServerChoose({ conf, user, plans }) {
+  const when = p => isNaN(Date.parse(p.updated_at)) ? '' : ', ' + new Date(p.updated_at).toLocaleDateString();
+  form.innerHTML = `<h2>Connected as ${esc(user.display_name || user.email)}</h2>
+    <p class="tpl-note">Which plan on the server should this browser save to?</p>
+    <label class="ck"><input type="radio" name="pick" value="" checked> Create a new plan from the current one<span>${esc(state.name)}</span></label>
+    ${plans.map(p => `<label class="ck"><input type="radio" name="pick" value="${esc(p.id)}"${p.role === 'view' ? ' disabled' : ''}> ${esc(p.name)}<span>${p.role === 'view' ? 'read only · ' : ''}version ${+p.version}${esc(when(p))}</span></label>`).join('')}
+    ${plans.length ? '<p class="tpl-note">Choosing an existing plan replaces the plan in this browser with the server\'s copy.</p>' : ''}
+    <p class="err"></p>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Start saving</button></div>`;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const id = form.pick.value, go = form.querySelector('button.primary');
+    go.disabled = true; showErr('Saving…', true);
+    try {
+      if (!id) await serverLinkNew(conf);
+      else {
+        const d = await serverFetchPlan(conf, id);
+        if (!confirm(`Replace the plan in this browser with "${d.name}" from the server?\n\nThe current plan here is not kept. Cancel and use File → Export JSON first if you want a copy.`)) { go.disabled = false; showErr(''); return; }
+        adoptServerPlan(conf, d);
+      }
+    } catch (err) { showErr(err.message); go.disabled = false; return; }
+    form.innerHTML = `<h2>Saving to the server</h2><p>Changes are saved to <b>${esc(srv.planName)}</b> automatically, a few seconds after you stop editing. This browser keeps its own copy too.</p>
+      <div class="actions"><span class="sp"></span><button class="primary" data-cancel>Done</button></div>`;
+    form.onsubmit = ev => { ev.preventDefault(); dlg.close(); };
+  };
+  dlg.showModal();
+}
+
+function openServerLinked() {
+  form.innerHTML = `<h2>Server</h2>
+    <p>Saving to <b>${esc(srv.planName || 'a plan')}</b> on <b>${esc(srv.url)}</b></p>
+    <p class="tpl-note" id="srvLine"></p>
+    <label>Token<input name="token" type="password" placeholder="Paste a new token to replace the saved one" autocomplete="off" spellcheck="false"></label>
+    <p class="err"></p>
+    <div class="actions"><button type="button" class="danger" data-off>Disconnect</button><span class="sp"></span><button type="button" data-now>Save now</button><button type="button" data-tok>Replace token</button><button class="primary" data-cancel>Close</button></div>`;
+  const line = () => { $('#srvLine').textContent = syncText() + (srv ? ` · version ${srv.version}` : ''); };
+  line();
+  form.onsubmit = e => e.preventDefault();
+  dlg.addEventListener('close', () => { form.onclick = null; }, { once: true });   // other dialogs share this form
+  form.onclick = async e => {
+    const t = e.target;
+    if (t.matches('[data-cancel]')) dlg.close();
+    else if (t.matches('[data-off]')) {
+      if (!confirm('Stop saving to the server?\n\nThe plan stays on the server and in this browser; changes here will no longer be sent.')) return;
+      serverUnlink(); dlg.close();
+    } else if (t.matches('[data-now]')) {
+      if (sync.blocked) return showErr('Autosave is paused: ' + $('#syncMsg').textContent);
+      srv.dirty = true; showErr(''); await syncNow(); line();
+    } else if (t.matches('[data-tok]')) {
+      try {
+        const conf = { url: srv.url, token: serverToken(form.token.value) };
+        const me = await serverCall(conf, 'GET', '/api/me');
+        if (me.status === 401) return showErr('The server rejected that token.');
+        if (!me.ok) return showErr(serverMsg(me));
+        srv.token = conf.token; persistServer();
+        if (sync.blocked === 'auth') { sync.blocked = ''; sync.info = null; }
+        form.token.value = ''; showErr('Token replaced.', true);
+        updateSyncUi(); syncKick();
+      } catch (err) { showErr(err.offline ? unreachableHelp(srv) : err.message); }
+    }
+  };
+  dlg.showModal();
+}
+function serverUnlink() {
+  clearTimeout(sync.timer);
+  srv = null; persistServer();
+  sync.status = 'off'; sync.blocked = ''; sync.info = null; sync.retry = 0;
+  updateSyncUi();
+}
+
+/* ---------- workstream templates ---------- */
+// A template keeps a workstream's items with dates relative to its earliest start, so it can be added later from any date.
+// Status, % complete and links to items outside the workstream are not kept. Templates are part of the plan (state.templates).
+function makeTemplate(ws) {
+  const its = sorted(ws.items), base = its.length ? toT(its[0].start) : 0, ref = new Map(its.map((i, n) => [i.id, 'i' + n]));
+  return { id: uid(), name: ws.name, color: ws.color, items: its.map((i, n) => {
+    const t = { ref: 'i' + n, type: i.type, name: i.name, offset: (toT(i.start) - base) / DAY, notes: i.notes || '', deps: (i.deps || []).map(d => ref.get(d)).filter(Boolean) };
+    if (i.type === 'activity') t.days = (toT(i.end) - toT(i.start)) / DAY;
+    if (i.owner) t.owner = i.owner;
+    if (tagsOf(i).length) t.tags = [...i.tags];
+    return t;
+  }) };
+}
+// A new workstream from a template, its first item starting on `start`. Throws if the template is damaged.
+function instantiateTemplate(tpl, start, name) {
+  if (!tpl || !Array.isArray(tpl.items)) throw new Error('the template is damaged');
+  if (!is(DATE, start)) throw new Error('choose a start date');
+  const ids = new Map(tpl.items.map(t => [t.ref, uid()]));
+  return { id: uid(), name: (name ?? tpl.name).trim(), color: tpl.color, items: tpl.items.map(t => {
+    if (!Number.isInteger(t.offset) || (t.type === 'activity' && !Number.isInteger(t.days))) throw new Error(`"${t.name}" in the template has invalid dates`);
+    const s = addDays(start, t.offset), item = { id: ids.get(t.ref), type: t.type, name: t.name, start: s, notes: t.notes ?? '', deps: (t.deps || []).map(d => ids.get(d)).filter(Boolean) };
+    if (t.type === 'activity') item.end = addDays(s, t.days);
+    if (t.owner != null) item.owner = t.owner;
+    if (t.tags != null) item.tags = t.tags;
+    return item;
+  }) };
+}
+// The plan with the template added; throws if the result isn't valid.
+function addTemplate(tpl, start, name) {
+  const next = JSON.parse(JSON.stringify(state));
+  if (!(name ?? tpl.name).trim()) throw new Error('give the workstream a name');
+  next.workstreams.push(instantiateTemplate(tpl, start, name));
+  checkPlan(next);
+  return next;
+}
+function loadTemplates() { return state.templates || []; }
+function saveTemplate(tpl) {
+  const key = n => n.trim().toLowerCase();
+  state.templates = [...loadTemplates().filter(t => key(t.name) !== key(tpl.name)), tpl];
+  save();
+}
+function deleteTemplate(id) { state.templates = loadTemplates().filter(t => t.id !== id); save(); }
+
+function openTemplates() {
+  const list = loadTemplates();
+  if (!list.length) {
+    form.innerHTML = `<h2>Add from template</h2><p class="tpl-note">No templates yet. Open a workstream (click its name) and choose <b>Save as template</b>. Templates are saved in the plan, so they are in Export JSON too.</p>
+      <div class="actions"><span class="sp"></span><button type="button" data-cancel class="primary">Close</button></div>`;
+    form.onsubmit = e => { e.preventDefault(); dlg.close(); };
+    dlg.showModal();
+    return;
+  }
+  form.innerHTML = `<h2>Add from template</h2>
+    <label>Template<select name="tpl">${list.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${t.items.length} item${t.items.length === 1 ? '' : 's'})</option>`).join('')}</select></label>
+    <label>Workstream name<input name="name" required></label>
+    <label>First item starts on<input type="date" name="start" required value="${todayStr()}"></label>
+    <p class="tpl-note">Dates keep their spacing from the first item. Status and % complete start fresh.</p>
+    <p class="err"></p>
+    <div class="actions"><button type="button" class="danger" data-del>Delete template</button><span class="sp"></span><button type="button" data-cancel>Cancel</button><button class="primary">Add to plan</button></div>`;
+  const pick = () => list.find(t => t.id === form.tpl.value);
+  form.tpl.onchange = () => { form.name.value = pick().name; };
+  form.tpl.onchange();
+  form.onsubmit = e => {
+    e.preventDefault();
+    try { state = addTemplate(pick(), form.start.value, form.name.value); } catch (err) { return showErr('Could not add it: ' + err.message); }
+    commit();
+  };
+  form.querySelector('[data-del]').onclick = () => {
+    if (!confirm(`Delete the template "${pick().name}"? Plans already made from it are not affected.`)) return;
+    deleteTemplate(pick().id);
+    openTemplates();
+  };
+  dlg.showModal();
+}
+$('#addTpl').onclick = openTemplates;
+
+/* ---------- Search (File → Search…, Ctrl+K) ---------- */
+// Every word must appear somewhere in the item's name, owner or notes, or its workstream's name. Ignores filters and case.
+function searchItems(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return state.workstreams.flatMap(w => sorted(w.items).map(i => ({ w, i })))
+    .filter(({ w, i }) => { const text = [i.name, i.owner, i.notes, w.name, ...tagsOf(i)].join(' ').toLowerCase(); return words.every(x => text.includes(x)); });
+}
+const MAX_RESULTS = 50;
+function openSearch() {
+  form.innerHTML = `<h2>Search</h2>
+    <input name="q" type="search" autocomplete="off" aria-label="Search activities and milestones" placeholder="Name, owner, tag, notes or workstream">
+    <div class="results" id="sResults" aria-live="polite"></div>
+    <div class="actions"><span class="sp"></span><button type="button" data-cancel>Close</button></div>`;
+  const q = form.q, res = $('#sResults');
+  const show = () => {
+    const found = searchItems(q.value);
+    res.innerHTML = !q.value.trim() ? '<p class="none">Type to search. Enter goes to the first match on the timeline; ↓ moves to the list.</p>'
+      : !found.length ? '<p class="none">No matches.</p>'
+      : found.slice(0, MAX_RESULTS).map(({ w, i }) => `<button type="button" data-id="${i.id}"><span class="rag" style="background:${st(i).color}"></span>${i.type === 'milestone' ? '◆ ' : ''}${esc(i.name)}
+          <span class="hint">${esc(w.name)} · ${i.type === 'milestone' ? nice(i.start) : `${nice(i.start)} – ${nice(i.end)}`}${i.owner ? ' · ' + esc(i.owner) : ''}</span></button>`).join('')
+        + (found.length > MAX_RESULTS ? `<p class="none">Showing the first ${MAX_RESULTS} of ${found.length}. Add another word to narrow it down.</p>` : '');
+  };
+  q.oninput = show;
+  res.onclick = e => {
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    dlg.close();
+    revealItem(b.dataset.id);
+  };
+  // ↓/↑ move between the search box and the results.
+  const move = (e, list) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const n = list.indexOf(document.activeElement);
+    e.preventDefault();
+    list[Math.max(0, Math.min(list.length - 1, n + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  };
+  q.onkeydown = res.onkeydown = e => move(e, [q, ...res.querySelectorAll('button')]);
+  form.onsubmit = e => { e.preventDefault(); res.querySelector('[data-id]')?.click(); };
+  show();
+  dlg.showModal();
+  q.focus();
+}
+$('#search').onclick = openSearch;
+// Ctrl+K (⌘K on Mac). Ignored while another form is open, so it can't throw away unsaved edits.
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !dlg.open) { e.preventDefault(); openSearch(); }
+});
+
+// Another tab saved this plan: take its copy, so this tab doesn't later overwrite it with stale data.
+addEventListener('storage', e => {
+  if (e.key === SERVER_KEY) { srv = loadServer(); if (!srv) sync.status = 'off'; updateSyncUi(); return; }
+  if (e.key !== KEY || e.newValue === null) return;
+  const s = load();
+  if (s) { state = s; refresh(); }
+});
+
+// Rows that open the edit form on click also open it with Enter or Space.
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.row.item, .ws .name, #report tr[data-id]')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+
+setView('plan');
+checkBackup();
+updateSyncUi();
+syncKick();
+</script>
+</body>
+</html>
