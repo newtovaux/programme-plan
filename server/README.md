@@ -1,6 +1,6 @@
 # planserver
 
-A small Go API that stores and versions programme plans for the Programme Plan app. API only: it does not serve or change the frontend. See the project brief for the full design; this file is expanded in the final phase.
+A small Go API that stores and versions programme plans for the Programme Plan app. It also serves the Programme Plan app itself at `/`, so the app and the API can share one address. See the project brief for the full design; this file is expanded in the final phase.
 
 ## Run it in Docker
 
@@ -14,7 +14,7 @@ docker compose up -d --build
 
 `APP_ORIGIN` is the address people use in the browser (your reverse proxy's address), not the container's. It is required, and `http` is accepted only for `localhost`. It lives in `.env` because Compose needs it for every command, including `docker compose exec`; without it you get "required variable APP_ORIGIN is missing a value". You can also set it for one command: `APP_ORIGIN=https://plan.example.com docker compose exec ...`.
 
-The API is published on `127.0.0.1:8090` (change it with `HOST_PORT`). Point the reverse proxy's `/api/*` and `/healthz` at it. Check it is up:
+The API is published on `127.0.0.1:8090` (change it with `HOST_PORT`). Point the reverse proxy at it (everything, since it serves the app at `/` as well as `/api/*` and `/healthz`). Check it is up:
 
 ```sh
 curl http://127.0.0.1:8090/healthz     # {"status":"ok"}
@@ -68,6 +68,14 @@ Docker keeps the logs until the container is removed (`docker compose down`). Th
 Set these in `.env` (defaults in brackets): `APP_ORIGIN` (required), `RP_ID`, `RP_NAME` [Programme Plan], `MAX_BLOB_BYTES` [5242880], `TRUST_PROXY` [false: set true behind Caddy], `CORS_ORIGINS` [empty], `SESSION_IDLE` [168h], `SESSION_MAX` [720h]. `HOST_PORT` [8090] picks the published port. `LISTEN_ADDR` and `DB_PATH` are fixed by the image.
 
 The session cookie is named `__Host-session` and is `Secure`, so browsers only send it over HTTPS (or from `localhost`).
+
+## The app at `/`
+
+Open the server's address (for example `http://localhost:8090/`, or your `APP_ORIGIN`) and you get the Programme Plan app. Then **File → Server…** takes that same address and a token, and no `CORS_ORIGINS` setting is needed because the app and the API share an origin. Nothing else is served: other paths return the JSON 404.
+
+- The page is sent with a strict Content-Security-Policy: scripts are allowed only by hash (the file's own script), and the page may only call its own origin. To save to a different server, use the app from a file or another host instead.
+- The server embeds a copy of `programme-plan.html` (`server/internal/web/programme-plan.html`). After changing the app, run `make sync-web` in `server/`; `go test` fails if the copy is stale.
+- Plans are saved in the browser's `localStorage` per address, so the copy at `http://localhost:8090/` and a copy opened from a file are separate (export and import to move a plan between them).
 
 ## Let the webapp use it (API tokens and CORS)
 

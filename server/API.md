@@ -15,6 +15,7 @@ TOKEN=pp_...                    # a personal API token (see "Getting a token")
 - [Authentication](#authentication)
 - [Errors](#errors)
 - [Endpoints](#endpoints)
+  - [GET /](#get-)
   - [GET /healthz](#get-healthz)
   - [POST /api/auth/login](#post-apiauthlogin)
   - [POST /api/auth/logout](#post-apiauthlogout)
@@ -119,6 +120,26 @@ The examples assume:
 ```sh
 BASE=http://localhost:8090
 TOKEN=pp_...
+```
+
+### GET /
+
+Also `GET /programme-plan.html`. Returns the Programme Plan app (HTML), so the server
+can host the app and API on one origin. No authentication. It supports `HEAD` and
+`ETag` / `If-None-Match` (answers `304`). The page carries its own
+`Content-Security-Policy` (script by hash, `connect-src 'self'`); API responses keep
+the locked-down `default-src 'none'`.
+
+```sh
+curl -si $BASE/ | head -8
+```
+
+```
+HTTP/1.1 200 OK
+Cache-Control: no-cache
+Content-Type: text/html; charset=utf-8
+Content-Security-Policy: default-src 'none'; script-src 'sha256-...'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Etag: "5ts-mRrC6LMXqV0b"
 ```
 
 ### GET /healthz
