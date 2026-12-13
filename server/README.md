@@ -94,6 +94,10 @@ Using the hosted app at `https://newtovaux.github.io` with a server on the same 
 
 A token acts as its user: it can read and save that user's plans, and nothing else. Treat it like a password. A page served over https can't call a plain http server, so put the API behind https.
 
+## API reference
+
+Every endpoint, with curl examples and real responses, is in [API.md](API.md).
+
 ## Develop
 
 ```sh
